@@ -3,6 +3,7 @@
 import signal
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,7 @@ class CollectorTest(unittest.TestCase):
         self.light = Path(folder.name) / "light"
         self.valid = "12 2750 2315 4130 5245 26381 102\n"
         self.tha.write_text(self.valid)
+        self.started = time.time()
         self.proc = subprocess.Popen(
             [executable, "--timing", self.tha, self.light],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -103,6 +105,10 @@ class CollectorTest(unittest.TestCase):
     def expect(self, message):
         line = self.proc.stdout.readline()
         self.assertIn(message, line)
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z  ")
+        observed = datetime.fromisoformat(line[:23] + "+00:00").timestamp()
+        self.assertGreaterEqual(observed, self.started - 0.001)
+        self.assertLessEqual(observed, time.time())
         self.assertRegex(line, r"late_us=\d+\.\d+ read_us=\d+\.\d+")
         return line
 

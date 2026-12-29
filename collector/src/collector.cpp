@@ -1,4 +1,5 @@
 #include "light.hpp"
+#include "observation.hpp"
 #include "pir.hpp"
 #include "schedule.hpp"
 #include "storage.hpp"
@@ -6,9 +7,11 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cstdint>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <string_view>
 #include <thread>
 
@@ -19,19 +22,20 @@ void request_stop(int) {
     stop_requested = 1;
 }
 
-void print_read_time() {
+void print_read_time(ReadTime observed_at) {
     using namespace std::chrono;
-    const auto now = system_clock::now();
-    const auto whole_seconds = floor<seconds>(now);
+    const auto whole_seconds = floor<seconds>(observed_at);
     const auto time = system_clock::to_time_t(whole_seconds);
-    const auto ms = duration_cast<milliseconds>(now - whole_seconds).count();
+    const auto ms = (observed_at - whole_seconds).count();
     std::cout << std::put_time(std::gmtime(&time), "%FT%T")
               << '.' << std::setfill('0') << std::setw(3) << ms << "Z  ";
 }
 
+template<class T>
 struct Channel {
     const char* name;
     Schedule schedule;
+    std::optional<Observation<T>> latest;
     long long samples = 0;
     long long errors = 0;
 
@@ -51,13 +55,15 @@ void print_value(double lux) {
     std::cout << lux << " lx";
 }
 
-template<class Reader>
-void sample(Channel& channel, Reader read_sensor, const std::string& path, bool timing) {
+template<class T, class Reader>
+void sample(Channel<T>& channel, Reader read_sensor, const std::string& path, bool timing) {
     using Microseconds = std::chrono::duration<double, std::micro>;
     const auto started = SamplingClock::now();
-    const auto result = read_sensor(path);
+    const auto reading = read_sensor(path);
     const auto finished = SamplingClock::now();
-    print_read_time();
+    channel.latest = Observation<T>{reading};
+    const auto& result = channel.latest->result;
+    print_read_time(channel.latest->observed_at);
     std::cout << channel.name << "  ";
     if (const auto* error = std::get_if<ReadError>(&result)) {
         ++channel.errors;
@@ -117,8 +123,8 @@ int main(int argc, char** argv) {
     }
 
     const auto start = SamplingClock::now();
-    Channel tha{"THA", {start, 1s}};
-    Channel light{"Light", {start, 2s}};
+    Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
+    Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
     PirMonitor pir;
     while (!stop_requested) {
         const auto wake = use_light ? std::min(tha.schedule.next, light.schedule.next)
@@ -126,8 +132,9 @@ int main(int argc, char** argv) {
         if (use_pir) {
             const auto events = pir.wait_until(wake);
             if (events > 0) {
-                print_read_time();
-                std::cout << "PIR  Motion detected (+" << events << ")\n" << std::flush;
+                const Observation<std::uint64_t> motion{events};
+                print_read_time(motion.observed_at);
+                std::cout << "PIR  Motion detected (+" << motion.result << ")\n" << std::flush;
             }
         } else {
             std::this_thread::sleep_until(wake);
