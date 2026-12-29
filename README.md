@@ -43,6 +43,33 @@ ten-second schedule. Motion events observed during the outage are lost.
 For a write lock on an already open database, the collector skips the failed
 write and uses the same connection for the next one.
 
+### Try the read-only API locally
+
+Use Python 3.11+ with SQLite 3.37+ and the fixture database from the
+example above. From the repository root on Windows (PowerShell), run
+
+```powershell
+python -m venv build/api-venv
+build/api-venv/Scripts/python.exe -m pip install -r api/requirements.txt
+build/api-venv/Scripts/python.exe -m unittest api.test_latest
+$env:EXOMONITOR_DB = "build/test.db"
+build/api-venv/Scripts/python.exe -m uvicorn api.main:app --host 127.0.0.1
+```
+
+Open [the latest readings](http://127.0.0.1:8000/api/v1/sensors/latest)
+or [interactive API docs](http://127.0.0.1:8000/docs). Stop with Ctrl+C.
+The tests build their own temporary databases. The server opens an
+existing schema v4 database read-only and returns HTTP 503 if it cannot
+read it. Keep this development server on loopback.
+
+Each response includes server UTC and the newest stored attempt for each
+channel, selected by insertion order. A failed read retains its time and
+has a null value. A channel with no observations has quality `unavailable`.
+Age is measured from the read time. At 30 seconds the observation becomes
+stale. Freshness is unknown for missing or future observations and when
+the latest collector clock event does not confirm synchronization.
+File-based collector runs omit clock events, so expect unknown freshness.
+
 ### Data retention
 
 With a database open, cleanup starts 35 seconds after startup and runs
