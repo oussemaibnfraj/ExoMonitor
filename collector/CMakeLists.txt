@@ -1,18 +1,29 @@
 cmake_minimum_required(VERSION 3.16)
 project(ExoMonitor LANGUAGES CXX)
 
-add_library(tha src/tha.cpp)
-target_include_directories(tha PUBLIC include)
-target_compile_features(tha PUBLIC cxx_std_17)
+add_library(sensors src/sensor_file.cpp src/tha.cpp src/light.cpp)
+target_include_directories(sensors PUBLIC include)
+target_compile_features(sensors PUBLIC cxx_std_17)
 
 add_executable(exo-read src/main.cpp)
-target_link_libraries(exo-read PRIVATE tha)
+target_link_libraries(exo-read PRIVATE sensors)
+
+add_executable(exo-collector src/collector.cpp)
+target_link_libraries(exo-collector PRIVATE sensors)
 
 include(CTest)
 if(BUILD_TESTING)
     add_executable(tha-tests tests/tha_tests.cpp)
-    target_link_libraries(tha-tests PRIVATE tha)
+    target_link_libraries(tha-tests PRIVATE sensors)
     add_test(NAME tha-reader COMMAND tha-tests)
-    set_tests_properties(tha-reader PROPERTIES
+    add_executable(light-tests tests/light_tests.cpp)
+    target_link_libraries(light-tests PRIVATE sensors)
+    add_test(NAME light-reader COMMAND light-tests)
+    set_tests_properties(tha-reader light-reader PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures")
+
+    add_executable(schedule-tests tests/schedule_tests.cpp)
+    target_compile_features(schedule-tests PRIVATE cxx_std_17)
+    target_include_directories(schedule-tests PRIVATE include)
+    add_test(NAME sampling-schedule COMMAND schedule-tests)
 endif()

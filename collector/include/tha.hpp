@@ -1,7 +1,11 @@
 #pragma once
 
+#include "sensor_file.hpp"
+
 #include <string>
 #include <variant>
+
+inline constexpr char tha_path[] = "/sys/class/exosensepi/tha/temp_rh_voc";
 
 struct Reading {
     int thermal_factor;
@@ -13,7 +17,6 @@ struct Reading {
     int voc_index;
 };
 
-enum class ReadError { unreadable, malformed };
 using Result = std::variant<Reading, ReadError>;
 
 Result parse_tha(const std::string& record);

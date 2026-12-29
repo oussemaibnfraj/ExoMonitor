@@ -9,7 +9,7 @@ int main(int argc, char** argv) {
         std::cerr << "Usage: exo-read [record-file]\n";
         return 1;
     }
-    const char* path = argc == 2 ? argv[1] : "/sys/class/exosensepi/tha/temp_rh_voc";
+    const char* path = argc == 2 ? argv[1] : tha_path;
     const auto result = read_tha(path);
     const auto now = std::time(nullptr);
     const auto* sample = std::get_if<Reading>(&result);

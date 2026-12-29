@@ -2,7 +2,6 @@
 
 #include <array>
 #include <charconv>
-#include <fstream>
 #include <sstream>
 
 Result parse_tha(const std::string& record) {
@@ -22,11 +21,7 @@ Result parse_tha(const std::string& record) {
 }
 
 Result read_tha(const std::string& path) {
-    std::ifstream file(path);
-    if (!file) return ReadError::unreadable;
     std::string record;
-    std::getline(file, record);
-    if (file.bad()) return ReadError::unreadable;
-    if (file.peek() != std::char_traits<char>::eof()) return ReadError::malformed;
+    if (auto error = read_record(path, record)) return *error;
     return parse_tha(record);
 }
