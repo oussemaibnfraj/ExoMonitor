@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(ExoMonitor LANGUAGES CXX)
 
-add_library(sensors src/sensor_file.cpp src/tha.cpp src/light.cpp)
+add_library(sensors src/sensor_file.cpp src/tha.cpp src/light.cpp src/pir.cpp)
 target_include_directories(sensors PUBLIC include)
 target_compile_features(sensors PUBLIC cxx_std_17)
 
@@ -19,6 +19,9 @@ if(BUILD_TESTING)
     add_executable(light-tests tests/light_tests.cpp)
     target_link_libraries(light-tests PRIVATE sensors)
     add_test(NAME light-reader COMMAND light-tests)
+    add_executable(pir-tests tests/pir_tests.cpp)
+    target_link_libraries(pir-tests PRIVATE sensors)
+    add_test(NAME pir-counter COMMAND pir-tests)
     set_tests_properties(tha-reader light-reader PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures")
 
@@ -26,4 +29,13 @@ if(BUILD_TESTING)
     target_compile_features(schedule-tests PRIVATE cxx_std_17)
     target_include_directories(schedule-tests PRIVATE include)
     add_test(NAME sampling-schedule COMMAND schedule-tests)
+
+    if(UNIX)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME collector-recovery COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/recovery.py" $<TARGET_FILE:exo-collector>)
+            set_tests_properties(collector-recovery PROPERTIES TIMEOUT 25)
+        endif()
+    endif()
 endif()

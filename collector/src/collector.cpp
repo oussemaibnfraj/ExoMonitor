@@ -1,4 +1,5 @@
 #include "light.hpp"
+#include "pir.hpp"
 #include "schedule.hpp"
 #include "tha.hpp"
 
@@ -7,6 +8,7 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -48,17 +50,24 @@ void print_value(double lux) {
     std::cout << lux << " lx";
 }
 
-template<class T>
-void report(Channel& channel, const std::variant<T, ReadError>& result) {
+template<class Reader>
+void sample(Channel& channel, Reader read_sensor, const std::string& path, bool timing) {
+    using Microseconds = std::chrono::duration<double, std::micro>;
+    const auto started = SamplingClock::now();
+    const auto result = read_sensor(path);
+    const auto finished = SamplingClock::now();
     print_read_time();
     std::cout << channel.name << "  ";
-    if (const auto* value = std::get_if<T>(&result)) {
-        ++channel.samples;
-        print_value(*value);
-    } else {
+    if (const auto* error = std::get_if<ReadError>(&result)) {
         ++channel.errors;
-        const auto error = std::get<ReadError>(result);
-        std::cout << (error == ReadError::unreadable ? "Unreadable file" : "Malformed record");
+        std::cout << (*error == ReadError::unreadable ? "Unreadable file" : "Malformed record");
+    } else {
+        ++channel.samples;
+        print_value(std::get<0>(result));
+    }
+    if (timing) {
+        std::cout << "  late_us=" << Microseconds(started - channel.schedule.next).count()
+                  << " read_us=" << Microseconds(finished - started).count();
     }
     std::cout << '\n' << std::flush;
     channel.schedule.advance(SamplingClock::now());
@@ -67,14 +76,18 @@ void report(Channel& channel, const std::variant<T, ReadError>& result) {
 
 int main(int argc, char** argv) {
     using namespace std::chrono_literals;
-    if (argc > 3) {
-        std::cerr << "Usage: exo-collector [tha-file [light-file]]\n";
+    const bool timing = argc > 1 && std::string_view(argv[1]) == "--timing";
+    const int first = timing ? 2 : 1;
+    const int files = argc - first;
+    if (files > 2) {
+        std::cerr << "Usage: exo-collector [--timing] [tha-file [light-file]]\n";
         return 1;
     }
     // A single fixture keeps the original THA-only mode, without accessing hardware.
-    const std::string tha_file = argc > 1 ? argv[1] : tha_path;
-    const std::string light_file = argc == 3 ? argv[2] : light_path;
-    const bool use_light = argc != 2;
+    const std::string tha_file = files > 0 ? argv[first] : tha_path;
+    const std::string light_file = files == 2 ? argv[first + 1] : light_path;
+    const bool use_light = files != 1;
+    const bool use_pir = files == 0;
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
 
@@ -85,20 +98,30 @@ int main(int argc, char** argv) {
     const auto start = SamplingClock::now();
     Channel tha{"THA", {start, 1s}};
     Channel light{"Light", {start, 2s}};
+    PirMonitor pir;
     while (!stop_requested) {
         const auto wake = use_light ? std::min(tha.schedule.next, light.schedule.next)
                                     : tha.schedule.next;
-        std::this_thread::sleep_until(wake);
+        if (use_pir) {
+            const auto events = pir.wait_until(wake);
+            if (events > 0) {
+                print_read_time();
+                std::cout << "PIR  Motion detected (+" << events << ")\n" << std::flush;
+            }
+        } else {
+            std::this_thread::sleep_until(wake);
+        }
         if (stop_requested) break;
 
         if (SamplingClock::now() >= tha.schedule.next) {
-            report(tha, read_tha(tha_file));
+            sample(tha, read_tha, tha_file, timing);
         }
         if (use_light && !stop_requested && SamplingClock::now() >= light.schedule.next) {
-            report(light, read_light(light_file));
+            sample(light, read_light, light_file, timing);
         }
     }
     std::cout << "Stopped.\n";
     tha.summary();
     if (use_light) light.summary();
+    if (use_pir) std::cout << "PIR | Motion events: " << pir.total() << '\n';
 }
