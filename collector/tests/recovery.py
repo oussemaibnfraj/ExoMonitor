@@ -17,7 +17,7 @@ class DatabaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             tha = Path(folder) / "tha"
             light = Path(folder) / "light"
-            db = Path(folder) / "test.db"
+            db = Path(folder) / "unavailable" / "test.db"
             tha.write_text("12 2750 2315 4130 5245 26381 102\n")
             light.write_text("bad\n")
             with subprocess.Popen(
@@ -25,18 +25,32 @@ class DatabaseTest(unittest.TestCase):
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             ) as proc:
                 latest = {}
+                failures = 0
+                recovered = False
+                counts = {"THA": 0, "Light": 0}
                 try:
                     for line in proc.stdout:
+                        if "Cannot open database" in line:
+                            failures += 1
+                            if failures == 2:
+                                db.parent.mkdir()
+                        if "SQLite database opened after retry" in line:
+                            self.assertGreaterEqual(counts["THA"], 2)
+                            recovered = True
                         if line.startswith("Snapshot saved"):
                             break
                         if " late_us=" in line:
                             stamp, channel = line.split()[:2]
+                            counts[channel] += 1
                             utc = datetime.fromisoformat(stamp[:-1] + "+00:00")
                             latest[channel] = round(utc.timestamp() * 1000)
                 finally:
                     proc.terminate()
                     proc.communicate(timeout=3)
 
+            self.assertEqual(failures, 2)
+            self.assertTrue(recovered)
+            self.assertEqual(counts, {"THA": 11, "Light": 6})
             self.check_open(tha, db, "SQLite database opened")
             with closing(sqlite3.connect(db)) as conn:
                 rows = conn.execute("SELECT channel, observed_at_ms, value, unit, quality "

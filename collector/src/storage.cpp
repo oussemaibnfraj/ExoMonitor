@@ -87,11 +87,11 @@ Database open_database(const char* path) {
     if (result != SQLITE_OK) {
         std::cerr << "Cannot open database " << path << ": "
                   << (db ? sqlite3_errmsg(db.get()) : sqlite3_errstr(result))
-                  << ". Continuing without storage.\n";
+                  << ". Continuing without storage. Will retry.\n";
         db.reset();
     } else if (const auto error = initialize(db.get()); !error.empty()) {
         std::cerr << "Cannot initialize database " << path << ": " << error
-                  << ". Continuing without storage.\n";
+                  << ". Continuing without storage. Will retry.\n";
         db.reset();
     }
     return db;

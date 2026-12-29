@@ -35,6 +35,13 @@ the Unix epoch. A failed read has a NULL value and an error in `quality`.
 Changes between snapshots can be missed. A failed write is logged and the
 collector continues sampling. It does not replay lost data.
 
+If the database cannot open or initialize at startup, the collector retries
+after 1, 2, 4, 8 and 16 seconds, then every 30 seconds. It continues reading
+sensors between attempts. After recovery, snapshots resume on the original
+ten-second schedule. Motion events observed during the outage are lost.
+For a write lock on an already open database, the collector skips the failed
+write and uses the same connection for the next one.
+
 ## Run on the Pi
 
 Install the [Sfera Labs driver](https://github.com/sfera-labs/exo-sense-pi-kernel-module)

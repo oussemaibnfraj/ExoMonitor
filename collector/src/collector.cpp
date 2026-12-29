@@ -126,11 +126,16 @@ int main(int argc, char** argv) {
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
     Schedule snapshots{start + 10s, 10s};
+    auto retry_delay = 1s;
+    auto retry_at = start + retry_delay;
     PirMonitor pir;
     while (!stop_requested) {
         auto wake = tha.schedule.next;
         if (use_light) wake = std::min(wake, light.schedule.next);
-        if (db) wake = std::min(wake, snapshots.next);
+        if (database_path) {
+            wake = std::min(wake, snapshots.next);
+            if (!db) wake = std::min(wake, retry_at);
+        }
         if (use_pir) {
             const auto events = pir.wait_until(wake);
             if (events > 0) {
@@ -150,8 +155,23 @@ int main(int argc, char** argv) {
         if (use_light && !stop_requested && SamplingClock::now() >= light.schedule.next) {
             sample(light, read_light, light_file, timing);
         }
-        if (db && !stop_requested && SamplingClock::now() >= snapshots.next) {
+        if (!database_path || stop_requested) continue;
+        if (!db && SamplingClock::now() >= retry_at) {
+            db = open_database(database_path);
+            if (db) {
+                std::cout << "SQLite database opened after retry. Recording resumed.\n" << std::flush;
+            } else {
+                retry_delay = std::min(retry_delay * 2, 30s);
+                retry_at = SamplingClock::now() + retry_delay;
+            }
+        }
+        if (!stop_requested && SamplingClock::now() >= snapshots.next) {
             const auto before = SamplingClock::now();
+            // Keep the original cadence without replaying unavailable intervals.
+            if (!db) {
+                snapshots.advance(before);
+                continue;
+            }
             const bool saved = store_snapshot(db.get(), *tha.latest, light.latest);
             const auto after = SamplingClock::now();
             snapshots.advance(after);
