@@ -189,6 +189,40 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
+### Install the read-only API on the Pi
+
+Start with the collector running and its first snapshot saved. From the
+project root, prepare the Python packages as the login user, then install
+the service from the Pi terminal. The installer expects a directory
+named `wheels` alongside `api` and `deploy` in the staging directory.
+
+```sh
+python3 -m venv build/api-venv
+mkdir -p build/api-stage/api build/api-stage/deploy
+cp api/main.py api/requirements.txt build/api-stage/api/
+cp deploy/install-api.sh deploy/exomonitor-api.service build/api-stage/deploy/
+build/api-venv/bin/python -m pip download --only-binary=:all: -d build/api-stage/wheels -r api/requirements.txt
+sudo bash build/api-stage/deploy/install-api.sh
+systemctl status exomonitor-api
+curl http://127.0.0.1:8000/api/v1/sensors/latest
+```
+
+The API listens only on the Pi's loopback address. For a laptop preview,
+run `ssh -N -L 18000:127.0.0.1:8000 USER@PI` with your SSH login and
+hostname, then open `http://127.0.0.1:18000/api/v1/sensors/latest` on the
+laptop. Close the tunnel with Ctrl+C.
+
+The installer creates an `exomonitor-api` account in the collector's
+`exomonitor` group, without the hardware group. It exercises read-only
+access across two temporary SQLite writer sessions before changing
+permissions on live storage. The group can traverse the directory (0710)
+and read the database and its WAL and SHM files (0640). A systemd drop-in
+sets the directory mode and a 0027 creation mask for future collector
+starts. The installer restarts only the API. For startup errors check
+`journalctl -b -u exomonitor-api -n 20 --no-pager`.
+
+### Isolated collector recovery check
+
 For an isolated fault injection, run `sh deploy/check-recovery.sh` as the Pi
 login user. It uses a temporary user service, one malformed fixture and a
 private test database. It kills the test process, checks automatic restart,
