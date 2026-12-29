@@ -36,7 +36,7 @@ def run(temperature, until, enable_heat=True):
 
 def events():
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (3,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (4,)
         return conn.execute("SELECT id,kind,channel,opened_at_ms,closed_at_ms,trigger_value,unit "
                             "FROM events ORDER BY id").fetchall()
 

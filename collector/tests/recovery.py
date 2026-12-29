@@ -72,7 +72,7 @@ class DatabaseTest(unittest.TestCase):
             db = Path(folder) / "test.db"
             self.check_open(tha, db, "SQLite database opened")
             with closing(sqlite3.connect(db)) as conn:
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (3,))
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (4,))
                 self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone(), ("wal",))
                 columns = conn.execute("PRAGMA index_info(measurements_channel_time)")
                 self.assertEqual([row[2] for row in columns], ["channel", "observed_at_ms"])
@@ -94,10 +94,10 @@ class DatabaseTest(unittest.TestCase):
                 rows = conn.execute("SELECT value, quality FROM measurements ORDER BY id")
                 self.assertEqual(rows.fetchall(), [(0, "ok"), (None, "malformed")])
                 self.assertEqual(conn.execute("SELECT pulse_count FROM events").fetchall(), [(3,)])
-                conn.execute("PRAGMA user_version=4")
-            self.check_open(tha, db, "unsupported schema version 4")
+                conn.execute("PRAGMA user_version=5")
+            self.check_open(tha, db, "unsupported schema version 5")
             with closing(sqlite3.connect(db)) as conn:
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (4,))
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (5,))
             self.check_open(tha, Path(folder) / "missing" / "test.db", "Cannot open database")
             self.check_open(tha, ":memory:", "WAL unavailable")
 

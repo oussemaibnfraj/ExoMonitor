@@ -21,7 +21,8 @@ int main() {
     Database db(handle, sqlite3_close);
     if (rc != SQLITE_OK || sqlite3_exec(handle, initial_schema, nullptr, nullptr, nullptr) != SQLITE_OK ||
         sqlite3_exec(handle, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK ||
-        sqlite3_exec(handle, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+        sqlite3_exec(handle, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK ||
+        sqlite3_exec(handle, retention_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
         return 1;
 
     Health health;
@@ -56,4 +57,27 @@ int main() {
     if (!store_snapshot(handle, {ReadError::unreadable, ReadTime{30s}}, std::nullopt) ||
         !exists(handle, "SELECT count(*) FROM measurements WHERE observed_at_ms=30000 "
                         "AND quality='unreadable' AND value IS NULL HAVING count(*)=3")) return 1;
+
+    const auto now = ReadTime{100 * 24h};
+    const auto seed = R"sql(
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<260)
+        INSERT INTO measurements(channel, observed_at_ms, value, unit, quality)
+            SELECT 'old', i, 1, 'lx', 'ok' FROM n;
+        INSERT INTO measurements(channel, observed_at_ms, value, unit, quality)
+            VALUES ('boundary', 6048000000, 1, 'lx', 'ok');
+        INSERT INTO events(kind,channel,severity,opened_at_ms,closed_at_ms)
+            VALUES ('sensor_fault','tha','warning',0,NULL),
+                   ('sensor_fault','tha','warning',0,7776000000),
+                   ('sensor_fault','tha','warning',0,1);
+    )sql";
+    if (sqlite3_exec(handle, seed, nullptr, nullptr, nullptr) != SQLITE_OK ||
+        !prune_history(handle, now) ||
+        !exists(handle, "SELECT 1 WHERE (SELECT count(*) FROM measurements)=12 "
+                        "AND (SELECT count(*) FROM health)=0 "
+                        "AND (SELECT count(*) FROM events)=2 "
+                        "AND (SELECT count(*) FROM events WHERE closed_at_ms IS NULL)=1") ||
+        !prune_history(handle, now) ||
+        !exists(handle, "SELECT 1 WHERE (SELECT count(*) FROM measurements)=1 "
+                        "AND (SELECT channel FROM measurements)='boundary'"))
+        return 1;
 }

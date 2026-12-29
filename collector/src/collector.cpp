@@ -182,13 +182,14 @@ int main(int argc, char** argv) {
     };
     if (database_path) {
         connect();
-        if (db) std::cout << "SQLite database opened (schema 3, WAL). Snapshots every 10 s.\n";
+        if (db) std::cout << "SQLite database opened (schema 4, WAL). Snapshots every 10 s.\n";
     }
 
     const auto start = SamplingClock::now();
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
     Schedule snapshots{start + 10s, 10s};
+    Schedule retention{start + 35s, 60s};
 #ifdef __linux__
     const bool use_health = files == 0;
     Schedule health{start + 30s, 30s};
@@ -206,6 +207,7 @@ int main(int argc, char** argv) {
 #endif
         if (database_path) {
             wake = std::min(wake, snapshots.next);
+            wake = std::min(wake, retention.next);
             if (!db) wake = std::min(wake, retry_at);
         }
         if (use_pir) {
@@ -289,6 +291,22 @@ int main(int argc, char** argv) {
                           << std::chrono::duration<double, std::micro>(after - before).count()
                           << '\n' << std::flush;
             }
+        }
+        if (!stop_requested && SamplingClock::now() >= retention.next) {
+            if (db) {
+                const auto before = SamplingClock::now();
+                const auto now = std::chrono::floor<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now());
+                const bool ok = prune_history(db.get(), now);
+                if (!ok) ++storage_errors;
+                if (timing) {
+                    std::cout << (ok ? "History cleanup finished" : "History cleanup failed")
+                              << "  cleanup_us="
+                              << std::chrono::duration<double, std::micro>(
+                                     SamplingClock::now() - before).count() << '\n' << std::flush;
+                }
+            }
+            retention.advance(SamplingClock::now());
         }
     }
     std::cout << "Stopped.\n";

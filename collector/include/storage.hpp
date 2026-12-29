@@ -15,6 +15,7 @@
 using Database = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 
 Database open_database(const char* path);
+bool prune_history(sqlite3* db, ReadTime now);
 bool store_health(sqlite3* db, const Observation<Health>& observation);
 bool store_snapshot(sqlite3* db, const Observation<Result>& tha,
                     const std::optional<Observation<LightResult>>& light);

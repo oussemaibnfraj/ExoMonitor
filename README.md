@@ -27,9 +27,9 @@ sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
 sqlite3 -header -column build/test.db "SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
 ```
 
-Expect version `3` and journal mode `wal`. CMake embeds the
-[SQL migrations](db/migrations) at build time. Opening a version 1 or 2
-database upgrades it in place. Older collectors reject version 3.
+Expect version `4` and journal mode `wal`. CMake embeds the
+[SQL migrations](db/migrations) at build time. Opening an older ExoMonitor
+database upgrades it in place.
 Every ten seconds the collector saves the latest readings together in one
 transaction. Each row keeps its original UTC read time in milliseconds since
 the Unix epoch. A failed read has a NULL value and an error in `quality`.
@@ -42,6 +42,18 @@ sensors between attempts. After recovery, snapshots resume on the original
 ten-second schedule. Motion events observed during the outage are lost.
 For a write lock on an already open database, the collector skips the failed
 write and uses the same connection for the next one.
+
+### Data retention
+
+With a database open, cleanup starts 35 seconds after startup and runs
+every minute. It deletes up to 256 expired rows per table on each pass.
+Measurements and health samples expire after 30 days. Motion events expire
+90 days after observation, and resolved alerts expire 90 days after
+recovery. Unresolved alerts are kept. Retention uses the Pi's UTC clock,
+so verify the clock before running the collector against existing history.
+
+SQLite can reuse pages freed by deletion. The database file may stay the
+same size, and `--timing` reports how long each cleanup took.
 
 ## Alerts
 

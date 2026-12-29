@@ -54,7 +54,7 @@ std::string initialize(sqlite3* db) {
     if (sqlite3_busy_timeout(db, 100) != SQLITE_OK) return sqlite3_errmsg(db);
     std::string version;
     if (!query(db, "PRAGMA user_version", version)) return sqlite3_errmsg(db);
-    if (version != "0" && version != "1" && version != "2" && version != "3")
+    if (version != "0" && version != "1" && version != "2" && version != "3" && version != "4")
         return "unsupported schema version " + version;
 
     std::string tables;
@@ -78,7 +78,10 @@ std::string initialize(sqlite3* db) {
     if ((version == "0" || version == "1") &&
         sqlite3_exec(db, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
         return sqlite3_errmsg(db);
-    if (version != "3" && sqlite3_exec(db, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+    if (version != "3" && version != "4" &&
+        sqlite3_exec(db, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+        return sqlite3_errmsg(db);
+    if (version != "4" && sqlite3_exec(db, retention_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
         return sqlite3_errmsg(db);
     return {};
 }
@@ -101,6 +104,32 @@ Database open_database(const char* path) {
         db.reset();
     }
     return db;
+}
+
+bool prune_history(sqlite3* db, ReadTime now) {
+    using namespace std::chrono_literals;
+    constexpr int batch_size = 256;
+    const auto prune = [&](const char* sql, ReadTime cutoff) {
+        auto stmt = prepare(db, sql);
+        if (stmt &&
+            sqlite3_bind_int64(stmt.get(), 1, cutoff.time_since_epoch().count()) == SQLITE_OK &&
+            sqlite3_bind_int(stmt.get(), 2, batch_size) == SQLITE_OK &&
+            sqlite3_step(stmt.get()) == SQLITE_DONE) return true;
+        std::cerr << "History cleanup failed: " << sqlite3_errmsg(db) << '\n';
+        return false;
+    };
+
+    // Each delete commits separately. LIMIT in the subquery works without
+    // SQLite's optional DELETE LIMIT build flag.
+    const auto recent_cutoff = now - 30 * 24h;
+    return prune("DELETE FROM measurements WHERE id IN (SELECT id FROM measurements "
+                 "WHERE observed_at_ms < ? ORDER BY observed_at_ms, id LIMIT ?)", recent_cutoff) &&
+           prune("DELETE FROM health WHERE id IN (SELECT id FROM health "
+                 "WHERE observed_at_ms < ? ORDER BY observed_at_ms, id LIMIT ?)", recent_cutoff) &&
+           prune("DELETE FROM events WHERE id IN (SELECT id FROM events "
+                 "WHERE (closed_at_ms IS NOT NULL OR kind = 'motion') "
+                 "AND COALESCE(closed_at_ms, opened_at_ms) < ? "
+                 "ORDER BY COALESCE(closed_at_ms, opened_at_ms), id LIMIT ?)", now - 90 * 24h);
 }
 
 bool store_health(sqlite3* db, const Observation<Health>& observation) {
