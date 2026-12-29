@@ -6,8 +6,8 @@ checks light every two seconds and reports PIR motion as it happens.
 
 ## Try it without the board
 
-You'll need CMake 3.16 or newer, a C++17 compiler and the SQLite 3 development
-library. On Raspberry Pi OS, install it and the optional command-line tool
+You'll need CMake 3.16 or newer, a C++17 compiler and the SQLite development
+library (3.37 or newer for STRICT tables). On Raspberry Pi OS, install it and the optional command-line tool
 with `sudo apt-get install libsqlite3-dev sqlite3`. On Linux, Python 3
 also enables a test that interrupts the collector and simulates sensor failures.
 
@@ -18,9 +18,20 @@ cmake --build build
 ./build/exo-collector tests/fixtures/synthetic-tha.txt tests/fixtures/synthetic-light.txt
 ```
 
-To test the SQLite connection, add `--database build/test.db` before the
-fixture paths. The collector opens or creates the file and closes it on exit.
-It does not create tables or save readings yet. An empty file is expected.
+To try SQLite, add `--database build/test.db` before the fixture paths.
+Use a dedicated file in a private directory on local storage. The collector
+enables write-ahead logging (WAL) and creates the `measurements` and `events`
+tables in a new database. It does not save readings yet. After stopping the
+collector, check the database with the SQLite CLI.
+
+```sh
+sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
+sqlite3 build/test.db ".schema"
+```
+
+Expect version `1` and journal mode `wal`. CMake embeds the migration from
+[`db/migrations/001_initial.sql`](db/migrations/001_initial.sql) at build time.
+If initialization fails, the collector reports the error and keeps sampling.
 
 ## Run on the Pi
 

@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     Database db(nullptr, sqlite3_close);
     if (database_path) {
         db = open_database(database_path);
-        if (db) std::cout << "SQLite database opened. Recording not yet enabled.\n";
+        if (db) std::cout << "SQLite database opened (schema 1, WAL). Recording not yet enabled.\n";
     }
 
     const auto start = SamplingClock::now();

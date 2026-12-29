@@ -1,0 +1,3 @@
+#pragma once
+
+constexpr char initial_schema[] = R"sql(@INITIAL_SCHEMA@)sql";

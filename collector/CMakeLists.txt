@@ -8,8 +8,13 @@ target_compile_features(sensors PUBLIC cxx_std_17)
 add_executable(exo-read src/main.cpp)
 target_link_libraries(exo-read PRIVATE sensors)
 
-find_package(SQLite3 REQUIRED)
+find_package(SQLite3 3.37 REQUIRED) # STRICT tables
+set(migration "${CMAKE_CURRENT_SOURCE_DIR}/../db/migrations/001_initial.sql")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${migration}")
+file(READ "${migration}" INITIAL_SCHEMA)
+configure_file(src/schema.hpp.in schema.hpp @ONLY)
 add_executable(exo-collector src/collector.cpp src/storage.cpp)
+target_include_directories(exo-collector PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(exo-collector PRIVATE sensors SQLite::SQLite3)
 
 include(CTest)

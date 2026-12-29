@@ -1,6 +1,8 @@
 """Exercise the real collector with replaceable files, without touching hardware."""
 
 import signal
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -16,9 +18,48 @@ class DatabaseTest(unittest.TestCase):
             tha.write_text("12 2750 2315 4130 5245 26381 102\n")
             db = Path(folder) / "test.db"
             self.check_open(tha, db, "SQLite database opened")
-            self.assertTrue(db.is_file())
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (1,))
+                self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+                columns = conn.execute("PRAGMA index_info(measurements_channel_time)")
+                self.assertEqual([row[2] for row in columns], ["channel", "observed_at_ms"])
+                insert = ("INSERT INTO measurements(channel, observed_at_ms, value, unit, quality) "
+                          "VALUES ('light', 1234, ?, 'lx', ?)")
+                conn.execute(insert, (0, "ok"))
+                conn.execute(insert, (None, "malformed"))
+                for invalid in [(0, "unreadable"), (None, "ok")]:
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        conn.execute(insert, invalid)
+                motion = ("INSERT INTO events(kind,channel,severity,opened_at_ms,pulse_count) "
+                          "VALUES ('motion','pir','info',1235,?)")
+                conn.execute(motion, (3,))
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(motion, (0,))
+                conn.commit()
             self.check_open(tha, db, "SQLite database opened")
+            with closing(sqlite3.connect(db)) as conn:
+                rows = conn.execute("SELECT value, quality FROM measurements ORDER BY id")
+                self.assertEqual(rows.fetchall(), [(0, "ok"), (None, "malformed")])
+                self.assertEqual(conn.execute("SELECT pulse_count FROM events").fetchall(), [(3,)])
+                conn.execute("PRAGMA user_version=2")
+            self.check_open(tha, db, "unsupported schema version 2")
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (2,))
             self.check_open(tha, Path(folder) / "missing" / "test.db", "Cannot open database")
+            self.check_open(tha, ":memory:", "WAL unavailable")
+
+    def test_failed_migration_rolls_back_on_close(self):
+        migration = Path(__file__).resolve().parents[2] / "db/migrations/001_initial.sql"
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "rollback.db"
+            with closing(sqlite3.connect(db)) as conn:
+                # Force the second CREATE TABLE to fail after the first succeeds.
+                conn.execute("CREATE TABLE events(dummy INTEGER)")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "already exists"):
+                    conn.executescript(migration.read_text())
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (0,))
+                self.assertEqual(conn.execute("SELECT name FROM sqlite_schema").fetchall(), [("events",)])
 
     def check_open(self, tha, path, expected):
         with subprocess.Popen(
