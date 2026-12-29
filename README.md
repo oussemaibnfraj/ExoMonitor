@@ -123,6 +123,50 @@ sqlite3 -header -column build/live.db "SELECT * FROM health ORDER BY id DESC LIM
 
 See the [Pi test results](docs/phase-1.md) for timing measurements and limitations.
 
+## Run at boot on Raspberry Pi OS
+
+Install the driver and SQLite dependencies above. Stop any manual hardware
+collector, then run these commands from the project root on the Pi.
+
+```sh
+cmake -S collector -B build/cmake
+cmake --build build/cmake --target exo-collector -j2
+sudo sh deploy/install.sh
+systemctl status exomonitor --no-pager
+journalctl -u exomonitor -b -n 15 --no-pager
+```
+
+The installer creates the `exomonitor` system account and installs the binary
+in `/usr/local/bin`. The unit grants access to the `exosensepi` group and
+owns a private state directory at `/var/lib/exomonitor`. It starts on boot
+and restarts five seconds after a failure, with five starts allowed per
+minute. Repeat the build and install commands to update the installed copy.
+
+The service uses `--quiet` to suppress individual sensor and motion readings.
+The journal includes health summaries, alert transitions and errors.
+On live startup the database records a startup event. On Raspberry Pi OS,
+the collector checks the systemd-timesyncd marker for this boot. Until it
+appears, treat UTC times as uncertain. Acquisition continues and retention
+waits. A clock sync event marks a later synchronization.
+
+After a reboot, check the unit and inspect the most recent startup events
+and measurements. Allow ten seconds for the first snapshot.
+
+```sh
+systemctl is-enabled exomonitor
+systemctl is-active exomonitor
+sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
+  "SELECT id,kind,opened_at_ms,details FROM events WHERE channel='collector' ORDER BY id DESC LIMIT 5; SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
+```
+
+To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
+Historical data stays in the state directory.
+
+For an isolated fault injection, run `sh deploy/check-recovery.sh` as the Pi
+login user. It uses a temporary user service, one malformed fixture and a
+private test database. It kills the test process, checks automatic restart,
+restores good input and verifies that one fault row acquired a close time.
+
 ## Check storage recovery on Linux
 
 Run this optional 30-second check from the repository root. It uses synthetic

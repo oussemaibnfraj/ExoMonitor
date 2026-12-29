@@ -1,0 +1,28 @@
+[Unit]
+Description=ExoMonitor environmental collector
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=exomonitor
+Group=exomonitor
+SupplementaryGroups=exosensepi
+StateDirectory=exomonitor
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/exo-collector --quiet --database /var/lib/exomonitor/history.db
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

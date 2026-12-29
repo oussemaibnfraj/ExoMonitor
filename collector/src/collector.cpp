@@ -10,6 +10,7 @@
 #include <csignal>
 #include <cstdint>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -19,6 +20,16 @@
 #include <vector>
 
 namespace {
+bool quiet = false;
+
+bool clock_synchronized() {
+#ifdef __linux__
+    return std::ifstream("/run/systemd/timesync/synchronized").good();
+#else
+    return false;
+#endif
+}
+
 volatile std::sig_atomic_t stop_requested = 0;
 
 void request_stop(int) {
@@ -87,20 +98,22 @@ SamplingClock::time_point sample(Channel<T>& channel, Reader read_sensor,
     const auto finished = SamplingClock::now();
     channel.latest = Observation<T>{reading};
     const auto& result = channel.latest->result;
-    print_read_time(channel.latest->observed_at);
-    std::cout << channel.name << "  ";
+    if (!quiet) {
+        print_read_time(channel.latest->observed_at);
+        std::cout << channel.name << "  ";
+    }
     if (const auto* error = std::get_if<ReadError>(&result)) {
         ++channel.errors;
-        std::cout << (*error == ReadError::unreadable ? "Unreadable file" : "Malformed record");
+        if (!quiet) std::cout << (*error == ReadError::unreadable ? "Unreadable file" : "Malformed record");
     } else {
         ++channel.samples;
-        print_value(std::get<0>(result));
+        if (!quiet) print_value(std::get<0>(result));
     }
     if (timing) {
         std::cout << "  late_us=" << Microseconds(started - channel.schedule.next).count()
                   << " read_us=" << Microseconds(finished - started).count();
     }
-    std::cout << '\n' << std::flush;
+    if (!quiet) std::cout << '\n' << std::flush;
     channel.schedule.advance(SamplingClock::now());
     return finished;
 }
@@ -118,11 +131,13 @@ int main(int argc, char** argv) {
     const char* database_path = nullptr;
     std::optional<HighTemperature> temperature;
     int first = 1;
-    const char* usage = "Usage: exo-collector [--timing] [--database PATH] "
+    const char* usage = "Usage: exo-collector [--timing | --quiet] [--database PATH] "
                         "[--high-temp HIGH_C CLEAR_C SECONDS] [tha-file [light-file]]\n";
     while (first < argc && std::string_view(argv[first]).substr(0, 2) == "--") {
         const std::string_view option = argv[first++];
-        if (option == "--timing") {
+        if (option == "--quiet" && !timing) {
+            quiet = true;
+        } else if (option == "--timing" && !quiet) {
             timing = true;
         } else if (option == "--high-temp" && !temperature && first + 2 < argc) {
             TemperatureRule rule{};
@@ -165,6 +180,9 @@ int main(int argc, char** argv) {
     if (temperature) alerts.push_back(&temperature->alert);
     Database db(nullptr, sqlite3_close);
     long long storage_errors = 0;
+    const auto started_at = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+    bool synchronized = files != 0 || clock_synchronized();
+    bool startup_pending = files == 0;
     auto connect = [&] {
         db = open_database(database_path);
         if (!db) {
@@ -179,6 +197,10 @@ int main(int argc, char** argv) {
         }
         if (tha_fault.alert.active) tha_fault.streak = 0;
         if (light_fault.alert.active) light_fault.streak = 0;
+        if (startup_pending) {
+            startup_pending = !store_clock_event(db.get(), started_at, true, synchronized);
+            if (startup_pending) ++storage_errors;
+        }
     };
     if (database_path) {
         connect();
@@ -215,8 +237,10 @@ int main(int argc, char** argv) {
             if (events > 0) {
                 const Observation<std::uint64_t> motion{events};
                 if (db && !store_motion(db.get(), motion)) ++storage_errors;
-                print_read_time(motion.observed_at);
-                std::cout << "PIR  Motion detected (+" << motion.result << ")\n" << std::flush;
+                if (!quiet) {
+                    print_read_time(motion.observed_at);
+                    std::cout << "PIR  Motion detected (+" << motion.result << ")\n" << std::flush;
+                }
             }
         } else {
             std::this_thread::sleep_until(wake);
@@ -282,6 +306,14 @@ int main(int argc, char** argv) {
                 snapshots.advance(before);
                 continue;
             }
+            if (startup_pending) {
+                startup_pending = !store_clock_event(db.get(), started_at, true, synchronized);
+                if (startup_pending) ++storage_errors;
+            }
+            if (!startup_pending && !synchronized && clock_synchronized()) {
+                synchronized = store_clock_event(db.get(), tha.latest->observed_at, false, true);
+                if (!synchronized) ++storage_errors;
+            }
             const bool saved = store_snapshot(db.get(), *tha.latest, light.latest);
             if (!saved) ++storage_errors;
             const auto after = SamplingClock::now();
@@ -293,7 +325,7 @@ int main(int argc, char** argv) {
             }
         }
         if (!stop_requested && SamplingClock::now() >= retention.next) {
-            if (db) {
+            if (db && synchronized) {
                 const auto before = SamplingClock::now();
                 const auto now = std::chrono::floor<std::chrono::milliseconds>(
                     std::chrono::system_clock::now());

@@ -106,6 +106,24 @@ Database open_database(const char* path) {
     return db;
 }
 
+bool store_clock_event(sqlite3* db, ReadTime at, bool startup, bool synchronized) {
+    // Point events have equal opening and closing times, so retention can expire them.
+    auto stmt = prepare(db, "INSERT INTO events(kind,channel,severity,opened_at_ms,closed_at_ms,details)"
+                            " VALUES(?1,'collector','info',?2,?2,?3)");
+    if (stmt &&
+        sqlite3_bind_text(stmt.get(), 1, startup ? "startup" : "clock_sync", -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt.get(), 2, at.time_since_epoch().count()) == SQLITE_OK &&
+        sqlite3_bind_text(stmt.get(), 3, synchronized ? "UTC synchronized" : "UTC uncertain", -1,
+                          SQLITE_STATIC) == SQLITE_OK && sqlite3_step(stmt.get()) == SQLITE_DONE) {
+        std::cout << "Recorded " << (startup ? "startup" : "clock sync")
+                  << " event " << sqlite3_last_insert_rowid(db)
+                  << (synchronized ? " (UTC synchronized)" : " (UTC uncertain)") << '\n' << std::flush;
+        return true;
+    }
+    std::cerr << "Clock event not saved: " << sqlite3_errmsg(db) << '\n';
+    return false;
+}
+
 bool prune_history(sqlite3* db, ReadTime now) {
     using namespace std::chrono_literals;
     constexpr int batch_size = 256;
