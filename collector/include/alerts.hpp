@@ -10,7 +10,7 @@ struct Alert {
     const char* kind;
     const char* channel;
     bool active = false;
-    std::optional<ReadTime> unsaved;
+    std::optional<ReadTime> unsaved = std::nullopt;
     double trigger = 0;
     const char* unit = "";
     const char* details = "";
