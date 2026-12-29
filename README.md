@@ -43,7 +43,7 @@ and follow its calibration instructions. Build as above, then run
 walk past the board. Press Ctrl+C to see the counters.
 
 Add `--timing` to see how late each read started and how long it took,
-plus the duration of successful snapshot writes, all in microseconds.
+plus the duration of each snapshot attempt, all in microseconds.
 The UTC timestamps show when the program read the
 data. The driver caches temperature, humidity and VOC readings.
 
@@ -53,3 +53,20 @@ rising edges. Several edges can share one observation time (`opened_at_ms`).
 Use a separate database for hardware runs to keep synthetic data out of history.
 
 See the [Pi test results](docs/phase-1.md) for timing measurements and limitations.
+
+## Check storage recovery on Linux
+
+Run this optional 30-second check from the repository root. It uses synthetic
+readings and a temporary database on the current filesystem. To use onboard
+sensors, stop any running collector first and append `--hardware`.
+
+```sh
+timeout 50s python3 collector/tests/storage_recovery.py ./build/exo-collector
+```
+
+A second connection holds the write lock past the first snapshot. The
+collector should report the failure after about 100 ms and save the next
+snapshot once the lock is released. The test then kills its own collector
+process after that commit, checks integrity and restarts it. Expect eight
+rows in total, four from each successful snapshot. This checks process
+recovery only. The Pi remains powered throughout.

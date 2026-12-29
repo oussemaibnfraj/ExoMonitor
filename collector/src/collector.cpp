@@ -155,8 +155,8 @@ int main(int argc, char** argv) {
             const bool saved = store_snapshot(db.get(), *tha.latest, light.latest);
             const auto after = SamplingClock::now();
             snapshots.advance(after);
-            if (timing && saved) {
-                std::cout << "Snapshot saved  write_us="
+            if (timing) {
+                std::cout << (saved ? "Snapshot saved" : "Snapshot failed") << "  write_us="
                           << std::chrono::duration<double, std::micro>(after - before).count()
                           << '\n' << std::flush;
             }
