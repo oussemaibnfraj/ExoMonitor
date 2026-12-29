@@ -10,7 +10,14 @@ if ! id exomonitor >/dev/null 2>&1; then
 fi
 test "$(id -u exomonitor)" != 0
 test "$(id -gn exomonitor)" = exomonitor
-install -m 0755 build/cmake/exo-collector /usr/local/bin/exo-collector
+if systemctl is-active --quiet exomonitor && test -f /var/lib/exomonitor/history.db; then
+    backup=$(mktemp -d /var/backups/exomonitor.XXXXXXXX)
+    sqlite3 -readonly /var/lib/exomonitor/history.db ".backup '$backup/history.db'"
+    test "$(sqlite3 -readonly "$backup/history.db" 'PRAGMA quick_check')" = ok
+    echo "Verified pre-update backup in $backup"
+fi
+install -m 0755 build/cmake/exo-collector /usr/local/bin/exo-collector.new
+mv /usr/local/bin/exo-collector.new /usr/local/bin/exo-collector
 systemd-analyze verify deploy/exomonitor.service
 install -m 0644 deploy/exomonitor.service /etc/systemd/system/exomonitor.service
 systemctl daemon-reload

@@ -1,4 +1,5 @@
 #include "light.hpp"
+#include "control.hpp"
 #include "observation.hpp"
 #include "pir.hpp"
 #include "schedule.hpp"
@@ -128,11 +129,12 @@ bool number(const char* text, T& value) {
 int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     bool timing = false;
+    const char* socket_path = nullptr;
     const char* database_path = nullptr;
     std::optional<HighTemperature> temperature;
     int first = 1;
     const char* usage = "Usage: exo-collector [--timing | --quiet] [--database PATH] "
-                        "[--high-temp HIGH_C CLEAR_C SECONDS] [tha-file [light-file]]\n";
+                        "[--socket PATH | --high-temp HIGH_C CLEAR_C SECONDS] [tha-file [light-file]]\n";
     while (first < argc && std::string_view(argv[first]).substr(0, 2) == "--") {
         const std::string_view option = argv[first++];
         if (option == "--quiet" && !timing) {
@@ -150,6 +152,8 @@ int main(int argc, char** argv) {
             rule.hold = std::chrono::seconds(seconds);
             temperature.emplace(rule);
             first += 3;
+        } else if (option == "--socket" && !socket_path && first < argc) {
+            socket_path = argv[first++];
         } else if (option == "--database" && !database_path && first < argc &&
                    argv[first][0] && std::string_view(argv[first]).substr(0, 2) != "--") {
             database_path = argv[first++];
@@ -159,7 +163,7 @@ int main(int argc, char** argv) {
         }
     }
     const int files = argc - first;
-    if (files > 2) {
+    if (files > 2 || (socket_path && (!database_path || temperature))) {
         std::cerr << usage;
         return 1;
     }
@@ -176,6 +180,30 @@ int main(int argc, char** argv) {
     std::cout << std::fixed << std::setprecision(2);
 
     SensorFault tha_fault("tha"), light_fault("light");
+    Control control;
+    Settings settings;
+    Schedule snapshots{SamplingClock::now() + 10s, 10s};
+    if (socket_path) {
+        if (!control.start(socket_path, files == 0))
+            std::cerr << "Control socket unavailable. Continuing acquisition.\n";
+        // Keep unresolved state while disabled. Only enabled rules observe samples.
+        temperature.emplace(TemperatureRule{settings.high_c, settings.clear_c, 120s});
+    }
+    auto apply_settings = [&](const Settings& next) {
+        if (next.snapshot_s != settings.snapshot_s) {
+            snapshots.period = std::chrono::seconds(next.snapshot_s);
+            snapshots.next = SamplingClock::now() + snapshots.period;
+        }
+        if (settings.high_enabled != next.high_enabled || settings.high_c != next.high_c ||
+            settings.clear_c != next.clear_c || settings.hold_s != next.hold_s)
+            temperature->pending.reset();
+        temperature->rule = {next.high_c, next.clear_c, std::chrono::seconds(next.hold_s)};
+        settings = next;
+    };
+    auto active = [&] {
+        return tha_fault.alert.active || light_fault.alert.active ||
+            (temperature && (!socket_path || settings.high_enabled) && temperature->alert.active);
+    };
     std::vector<Alert*> alerts{&tha_fault.alert, &light_fault.alert};
     if (temperature) alerts.push_back(&temperature->alert);
     Database db(nullptr, sqlite3_close);
@@ -189,6 +217,14 @@ int main(int argc, char** argv) {
             ++storage_errors;
             return;
         }
+        Settings saved;
+        if (socket_path && !saved.load(db.get())) {
+            std::cerr << "Cannot load settings. Will retry.\n";
+            db.reset();
+            ++storage_errors;
+            return;
+        }
+        if (socket_path) apply_settings(saved);
         if (!restore_alerts(db.get(), alerts)) {
             std::cerr << "Cannot restore alerts: " << sqlite3_errmsg(db.get()) << ". Will retry.\n";
             db.reset();
@@ -204,13 +240,13 @@ int main(int argc, char** argv) {
     };
     if (database_path) {
         connect();
-        if (db) std::cout << "SQLite database opened (schema 4, WAL). Snapshots every 10 s.\n";
+        if (db) std::cout << "SQLite database opened (schema 5, WAL). Snapshots every " << settings.snapshot_s << " s.\n";
     }
 
     const auto start = SamplingClock::now();
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
-    Schedule snapshots{start + 10s, 10s};
+    snapshots.next = start + snapshots.period;
     Schedule retention{start + 35s, 60s};
 #ifdef __linux__
     const bool use_health = files == 0;
@@ -223,6 +259,7 @@ int main(int argc, char** argv) {
     PirMonitor pir;
     while (!stop_requested) {
         auto wake = tha.schedule.next;
+        if (control.listening()) wake = std::min(wake, SamplingClock::now() + 100ms);
         if (use_light) wake = std::min(wake, light.schedule.next);
 #ifdef __linux__
         if (use_health) wake = std::min(wake, health.next);
@@ -247,12 +284,13 @@ int main(int argc, char** argv) {
         }
         if (stop_requested) break;
 
+        const bool was_active = active();
         if (SamplingClock::now() >= tha.schedule.next) {
             const auto missed = tha.schedule.missed;
             const auto now = sample(tha, read_tha, tha_file, timing);
             const auto& obs = *tha.latest;
             tha_fault.observe(std::get_if<ReadError>(&obs.result), obs.observed_at);
-            if (temperature) {
+            if (temperature && (!socket_path || settings.high_enabled)) {
                 std::optional<double> celsius;
                 if (auto* r = std::get_if<Reading>(&obs.result)) celsius = r->compensated_temperature_c;
                 temperature->observe(celsius, obs.observed_at, now, tha.schedule.missed != missed);
@@ -262,6 +300,8 @@ int main(int argc, char** argv) {
             sample(light, read_light, light_file, timing);
             light_fault.observe(std::get_if<ReadError>(&light.latest->result), light.latest->observed_at);
         }
+        if (settings.audible && !was_active && active()) control.notify_alert();
+        if (control.listening()) control.poll_request(db.get(), settings, apply_settings, active());
 #ifdef __linux__
         if (use_health && !stop_requested && SamplingClock::now() >= health.next) {
             auto metrics = read_health(previous_cpu, database_path ? database_path : ".");
@@ -329,7 +369,7 @@ int main(int argc, char** argv) {
                 const auto before = SamplingClock::now();
                 const auto now = std::chrono::floor<std::chrono::milliseconds>(
                     std::chrono::system_clock::now());
-                const bool ok = prune_history(db.get(), now);
+                const bool ok = prune_history(db.get(), now, settings.history_days, settings.event_days);
                 if (!ok) ++storage_errors;
                 if (timing) {
                     std::cout << (ok ? "History cleanup finished" : "History cleanup failed")

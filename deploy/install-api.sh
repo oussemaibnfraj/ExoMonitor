@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install after the collector has created its live database.
+# Install the protected API after the collector has created its live database.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo "Run with sudo bash deploy/install-api.sh" >&2; exit 1; }
@@ -19,7 +19,31 @@ fi
 install -d -m 0755 "$base/api"
 python3 -m venv "$base/venv"
 "$base/venv/bin/python" -m pip install --no-index --find-links=wheels --only-binary=:all: -r api/requirements.txt
-install -m 0644 api/main.py "$base/api/"
+install -m 0644 api/main.py api/commands.py "$base/api/"
+config=/etc/exomonitor
+install -d -m 0755 "$config"
+# Bind the LAN policy to the selected interface's current private IPv4 subnet.
+address=$(ip -4 -o addr show dev "${1:-wlan0}" scope global | awk 'NR==1 {print $4}')
+network=$(python3 -c 'import ipaddress, sys
+ip = ipaddress.IPv4Interface(sys.argv[1])
+if not ip.is_private or ip.network.prefixlen < 16 or ip.is_loopback:
+    sys.exit("Expected a private LAN with at most 65536 addresses")
+print(ip.network)' "$address")
+ip=${address%/*}
+(
+    umask 077
+    if [[ ! -s "$config/owner" ]]; then openssl rand -hex 32 > "$config/owner"; fi
+    if [[ ! -s "$config/key.pem" || ! -s "$config/server.crt" ]] ||
+       ! openssl x509 -in "$config/server.crt" -checkend 86400 -noout ||
+       ! openssl x509 -in "$config/server.crt" -noout -ext subjectAltName | grep -Fqw "IP Address:$ip"; then
+        openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=ExoMonitor \
+            -addext "subjectAltName=IP:127.0.0.1,IP:$ip,DNS:$(hostname),DNS:$(hostname).local" \
+            -keyout "$config/key.pem" -out "$config/server.crt"
+    fi
+)
+chmod 0644 "$config/server.crt"
+install -d "$units/exomonitor-api.service.d"
+printf '[Service]\nIPAddressAllow=%s\nEnvironment=EXOMONITOR_LAN=%s\n' "$network" "$network" > "$units/exomonitor-api.service.d/lan.conf"
 systemd-analyze verify deploy/exomonitor-api.service
 
 # Exercise two writer lifetimes with the real accounts in a disposable directory.
@@ -45,15 +69,13 @@ for n in 1 2; do
 done
 echo "Read-only WAL checks passed across writer restart."
 
-# Keep the running collector uninterrupted. Apply the same modes at next boot.
-install -d "$units/exomonitor.service.d"
-printf '[Service]\nStateDirectoryMode=0710\nUMask=0027\n' > "$units/exomonitor.service.d/api-reader.conf"
+# Upgrade files created by earlier collector versions.
 chmod 0710 "$state"
 chmod 0640 "$db" "$db-wal" "$db-shm"
-runuser -u exomonitor-api -- sqlite3 -readonly "$db" 'SELECT id FROM measurements ORDER BY id DESC LIMIT 1'
+runuser -u exomonitor-api -- sqlite3 -readonly "$db" 'SELECT revision FROM settings'
 install -m 0644 deploy/exomonitor-api.service "$units/"
 systemctl daemon-reload
 systemctl enable exomonitor-api
 systemctl restart exomonitor-api
-curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/api/v1/sensors/latest
-echo
+echo "Checking HTTPS on $ip (LAN $network)"
+python3 deploy/check-live.py "$ip"

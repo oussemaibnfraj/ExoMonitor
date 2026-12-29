@@ -3,6 +3,8 @@
 I'm building an environmental monitor on an Exo Sense Pi. So far the C++
 collector reads temperature, humidity and the VOC index every second,
 checks light every two seconds and reports PIR motion as it happens.
+A separate FastAPI service provides authenticated HTTPS access to current
+conditions, history, alerts, motion, health, settings and device commands.
 
 ## Try it without the board
 
@@ -27,10 +29,10 @@ sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
 sqlite3 -header -column build/test.db "SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
 ```
 
-Expect version `4` and journal mode `wal`. CMake embeds the
+Expect version `5` and journal mode `wal`. CMake embeds the
 [SQL migrations](db/migrations) at build time. Opening an older ExoMonitor
 database upgrades it in place.
-Every ten seconds the collector saves the latest readings together in one
+By default, every ten seconds the collector saves the latest readings together in one
 transaction. Each row keeps its original UTC read time in milliseconds since
 the Unix epoch. A failed read has a NULL value and an error in `quality`.
 Changes between snapshots can be missed. A failed write is logged and the
@@ -59,14 +61,14 @@ build/api-venv/Scripts/python.exe -m uvicorn api.main:app --host 127.0.0.1
 Open [the latest readings](http://127.0.0.1:8000/api/v1/sensors/latest)
 or [interactive API docs](http://127.0.0.1:8000/docs). Stop with Ctrl+C.
 The tests build their own temporary databases. The server opens an
-existing schema v4 database read-only and returns HTTP 503 if it cannot
+existing schema v4 or v5 database read-only and returns HTTP 503 if it cannot
 read it. Keep this development server on loopback.
 
 Each response includes server UTC and the newest stored attempt for each
 channel, selected by insertion order. A failed read retains its time and
 has a null value. A channel with no observations has quality `unavailable`.
-Age is measured from the read time. At 30 seconds the observation becomes
-stale. Freshness is unknown for missing or future observations and when
+Age is measured from the read time. An observation becomes stale after three storage intervals
+with a minimum of 30 seconds. Freshness is unknown for missing or future observations and when
 the latest collector clock event does not confirm synchronization.
 File-based collector runs omit clock events, so expect unknown freshness.
 
@@ -74,7 +76,7 @@ File-based collector runs omit clock events, so expect unknown freshness.
 
 With a database open, cleanup starts 35 seconds after startup and runs
 every minute. It deletes up to 256 expired rows per table on each pass.
-Measurements and health samples expire after 30 days. Motion events expire
+By default, measurements and health samples expire after 30 days. Motion events expire
 90 days after observation, and resolved alerts expire 90 days after
 recovery. Unresolved alerts are kept. Retention uses the Pi's UTC clock,
 so verify the clock before running the collector against existing history.
@@ -164,7 +166,7 @@ journalctl -u exomonitor -b -n 15 --no-pager
 ```
 
 The installer creates the `exomonitor` system account and installs the binary
-in `/usr/local/bin`. The unit grants access to the `exosensepi` group and
+in `/usr/local/bin`. The unit uses the `exosensepi` and `audio` groups and
 owns a private state directory at `/var/lib/exomonitor`. It starts on boot
 and restarts five seconds after a failure, with five starts allowed per
 minute. Repeat the build and install commands to update the installed copy.
@@ -189,37 +191,101 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
-### Install the read-only API on the Pi
+### Install the protected API on the Pi
 
-Start with the collector running and its first snapshot saved. From the
-project root, prepare the Python packages as the login user, then install
-the service from the Pi terminal. The installer expects a directory
-named `wheels` alongside `api` and `deploy` in the staging directory.
+Use Python 3.11+, python3-venv, OpenSSL, sqlite3 and alsa-utils.
+From the project root on the Pi, build the collector as above. Prepare
+the dependencies as your login user. The integration check uses only
+synthetic files and a short-lived certificate.
 
 ```sh
 python3 -m venv build/api-venv
-mkdir -p build/api-stage/api build/api-stage/deploy
-cp api/main.py api/requirements.txt build/api-stage/api/
-cp deploy/install-api.sh deploy/exomonitor-api.service build/api-stage/deploy/
 build/api-venv/bin/python -m pip download --only-binary=:all: -d build/api-stage/wheels -r api/requirements.txt
-sudo bash build/api-stage/deploy/install-api.sh
-systemctl status exomonitor-api
-curl http://127.0.0.1:8000/api/v1/sensors/latest
+build/api-venv/bin/python -m pip install --no-index --find-links=build/api-stage/wheels -r api/requirements.txt
+build/api-venv/bin/python -m unittest api.test_latest
+build/api-venv/bin/python api/check_backend.py build/cmake/exo-collector
+mkdir -p build/api-stage/build/cmake
+cp -r api deploy build/api-stage/
+cp build/cmake/exo-collector build/api-stage/build/cmake/
+sudo bash build/api-stage/deploy/update.sh
 ```
 
-The API listens only on the Pi's loopback address. For a laptop preview,
-run `ssh -N -L 18000:127.0.0.1:8000 USER@PI` with your SSH login and
-hostname, then open `http://127.0.0.1:18000/api/v1/sensors/latest` on the
-laptop. Close the tunnel with Ctrl+C.
+The update backs up an active collector's database under `/var/backups`
+using SQLite's backup API, verifies it and restarts the collector once.
+Expect a short collection gap. Keep the backup private. Schema v5 adds
+one settings row. Only the collector applies migrations. The API service
+account has group read access to SQLite, WAL and SHM, and can connect to
+`/run/exomonitor/control.sock`. The collector alone has device access.
+The installer tests group permissions across two temporary writer sessions.
 
-The installer creates an `exomonitor-api` account in the collector's
-`exomonitor` group, without the hardware group. It exercises read-only
-access across two temporary SQLite writer sessions before changing
-permissions on live storage. The group can traverse the directory (0710)
-and read the database and its WAL and SHM files (0640). A systemd drop-in
-sets the directory mode and a 0027 creation mask for future collector
-starts. The installer restarts only the API. For startup errors check
-`journalctl -b -u exomonitor-api -n 20 --no-pager`.
+The installer selects the private IPv4 network on `wlan0` by default.
+Pass another interface name to update.sh if needed. The systemd unit and
+the application restrict HTTPS to loopback and this network. Reserve a
+stable DHCP address or rerun the API installer if it changes. The local
+certificate lasts one year. Rerun the API installer before expiry and
+refresh trusted copies if it changes. No public port forwarding is needed.
+
+On the Pi, check all read routes without displaying the owner token.
+
+```sh
+sudo python3 deploy/check-live.py 127.0.0.1
+systemctl status exomonitor exomonitor-api --no-pager
+journalctl -b -u exomonitor-api -n 15 --no-pager
+```
+
+The installed service requires an `Authorization: Bearer <token>` header
+on every route. Browser navigation alone returns 401. The token in
+`/etc/exomonitor/owner` grants full owner access, including settings and
+the microphone. Keep it out of URLs, Git, shell history and logs. The
+following Pi command pipes the header directly to curl.
+
+```sh
+sudo sed 's/^/Authorization: Bearer /' /etc/exomonitor/owner | curl -fsS --cacert /etc/exomonitor/server.crt -H @- https://127.0.0.1:8443/api/v1/sensors/latest
+```
+
+On another LAN device use the Pi's address in place of 127.0.0.1.
+Obtain the public certificate via trusted SSH and use it with `--cacert`.
+Use a private credential store for the token. Rotate it on the Pi with
+`sudo openssl rand -hex -out /etc/exomonitor/owner 32` and restart
+`exomonitor-api`. Only one owner identity is supported.
+
+### HTTP interface
+
+Paths below are relative to `/api/v1`. Time filters accept ISO 8601
+timestamps with an offset. Include the start and exclude the end.
+For example, `history?channel=light&from=2026-12-29T06:00:00Z&to=2026-12-29T07:00:00Z&limit=60`
+requests up to 60 one-minute buckets.
+
+| Route | Behavior |
+| --- | --- |
+| GET sensors/latest | Four newest stored attempts with age and quality |
+| GET history | Required channel, from and to. Up to 90 days and 1–2000 buckets (default 500). Empty buckets are omitted. Min, mean and max ignore failed attempts. |
+| GET history.csv | Same time and channel filters. More than 10000 rows returns 422. Shorten the range to export all rows in parts. |
+| GET alerts | Optional state (open or closed), severity and opening time filters. |
+| GET motion | PIR rising-edge counts with optional time filters. Both event routes return newest IDs first. Pass next_before as before for another page, up to 200 entries. |
+| GET health | API availability, storage readability, last device metrics and collector freshness (90 seconds). MQTT is disabled. |
+| GET / PUT settings | Read or replace the full configuration. Send the current revision. The collector validates, persists and acknowledges the update. |
+| POST device/beep or device/blink | One 100 ms beep or one 1 s LED pulse. Active alerts and recording take priority. |
+| POST recording | Send `{"seconds":10}` or `{}` for the default. Accepts 1–60 seconds. Only an explicit request starts capture. |
+| GET recording | Check recording, ready, empty or failed state and remaining clip lifetime. |
+| GET recording.wav | Play or add `?download=true` to download. |
+| DELETE recording | Discard a completed clip. |
+
+With the service socket enabled, settings control `snapshot_s` (1–300),
+`history_days` (1–90), `event_days` (1–365), `high_enabled`, `high_c` and
+`clear_c` (−40 to 125 °C, clear below high), `hold_s` (1–86400) and
+`audible`. Heat and audible alerts default to off. Reducing retention can
+permanently remove older records during cleanup. The one-second THA
+schedule stays fixed. Standalone CLI runs without the socket keep their
+original defaults and optional `--high-temp` flag.
+
+A stale revision or busy device returns 409, invalid input 422, rapid
+output commands 429 and an unavailable collector 503. After a timeout,
+read settings again before retrying. The collector starts a bounded
+arecord child with the indicator lit. It keeps a single PCM clip in
+anonymous memory and the API packages it as WAV. The clip is discarded
+after five minutes, replacement, deletion or collector exit. Downloads
+remain on the client. Physical output and microphone checks are pending.
 
 ### Isolated collector recovery check
 

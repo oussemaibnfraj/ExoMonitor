@@ -3,4 +3,5 @@
 constexpr char initial_schema[] = R"sql(@INITIAL_SCHEMA@)sql";
 constexpr char alert_schema[] = R"sql(@ALERT_SCHEMA@)sql";
 constexpr char health_schema[] = R"sql(@HEALTH_SCHEMA@)sql";
+constexpr char settings_schema[] = R"sql(@SETTINGS_SCHEMA@)sql";
 constexpr char retention_schema[] = R"sql(@RETENTION_SCHEMA@)sql";

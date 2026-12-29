@@ -1,5 +1,5 @@
 [Unit]
-Description=ExoMonitor read-only sensor API
+Description=ExoMonitor authenticated HTTPS API
 After=exomonitor.service
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -8,7 +8,13 @@ StartLimitBurst=5
 Type=exec
 User=exomonitor-api
 WorkingDirectory=/opt/exomonitor-api
-ExecStart=/opt/exomonitor-api/venv/bin/python -B -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+LoadCredential=owner:/etc/exomonitor/owner
+LoadCredential=key:/etc/exomonitor/key.pem
+Environment=EXOMONITOR_TOKEN_FILE=%d/owner
+ExecStart=/opt/exomonitor-api/venv/bin/python -B -m uvicorn api.main:app --host 0.0.0.0 --port 8443 --no-proxy-headers --no-access-log --ssl-keyfile %d/key --ssl-certfile /etc/exomonitor/server.crt --limit-concurrency 12
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
