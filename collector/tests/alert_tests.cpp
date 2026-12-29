@@ -30,7 +30,7 @@ int main() {
     fault.observe(nullptr, ReadTime{20s});
     check(!fault.alert.active && fault.alert.unsaved == ReadTime{20s}, "Expected recovery");
 
-    HighTemperature heat;
+    HighTemperature heat({35, 32, 120s});
     auto read = [&](std::chrono::seconds elapsed, std::optional<double> value, bool missed = false) {
         // Simulate wall-clock corrections while monotonic time moves forward.
         heat.observe(value, ReadTime{1000s - elapsed}, SamplingClock::time_point{elapsed}, missed);

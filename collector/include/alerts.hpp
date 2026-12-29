@@ -26,12 +26,13 @@ struct SensorFault {
 };
 
 struct TemperatureRule {
-    double high = 35;
-    double clear = 32;
-    std::chrono::seconds hold{120};
+    double high;
+    double clear;
+    std::chrono::seconds hold;
 };
 
 struct HighTemperature {
+    explicit HighTemperature(TemperatureRule settings) : rule(settings) {}
     TemperatureRule rule;
     Alert alert{"high_temperature", "temperature"};
     std::optional<SamplingClock::time_point> pending;

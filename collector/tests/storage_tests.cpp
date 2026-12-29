@@ -19,7 +19,19 @@ int main() {
     sqlite3* handle = nullptr;
     const int rc = sqlite3_open(":memory:", &handle);
     Database db(handle, sqlite3_close);
-    if (rc != SQLITE_OK || sqlite3_exec(handle, initial_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+    if (rc != SQLITE_OK || sqlite3_exec(handle, initial_schema, nullptr, nullptr, nullptr) != SQLITE_OK ||
+        sqlite3_exec(handle, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK ||
+        sqlite3_exec(handle, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+        return 1;
+
+    Health health;
+    health.cpu_pct = cpu_percent({100, 100}, {125, 175});
+    health.free_disk_bytes = 50000000000LL;
+    health.sensor_errors = 2;
+    if (cpu_percent({100, 100}, {100, 100}) || cpu_percent({100, 100}, {90, 120}) ||
+        !store_health(handle, {health, ReadTime{30s}}) ||
+        !exists(handle, "SELECT 1 FROM health WHERE observed_at_ms=30000 AND cpu_pct=25 "
+                        "AND cpu_temp_c IS NULL AND free_disk_bytes=50000000000 AND sensor_errors=2"))
         return 1;
 
     const Observation<Result> tha{parse_tha("12 2750 2315 4130 5245 26381 102"), ReadTime{10s}};

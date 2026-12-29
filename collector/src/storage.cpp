@@ -54,7 +54,7 @@ std::string initialize(sqlite3* db) {
     if (sqlite3_busy_timeout(db, 100) != SQLITE_OK) return sqlite3_errmsg(db);
     std::string version;
     if (!query(db, "PRAGMA user_version", version)) return sqlite3_errmsg(db);
-    if (version != "0" && version != "1" && version != "2")
+    if (version != "0" && version != "1" && version != "2" && version != "3")
         return "unsupported schema version " + version;
 
     std::string tables;
@@ -75,7 +75,10 @@ std::string initialize(sqlite3* db) {
         // Closing the connection rolls back the unfinished schema transaction.
         return sqlite3_errmsg(db);
     }
-    if (version != "2" && sqlite3_exec(db, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+    if ((version == "0" || version == "1") &&
+        sqlite3_exec(db, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+        return sqlite3_errmsg(db);
+    if (version != "3" && sqlite3_exec(db, health_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
         return sqlite3_errmsg(db);
     return {};
 }
@@ -100,7 +103,28 @@ Database open_database(const char* path) {
     return db;
 }
 
-bool restore_alerts(sqlite3* db, std::initializer_list<Alert*> alerts) {
+bool store_health(sqlite3* db, const Observation<Health>& observation) {
+    auto stmt = prepare(db, "INSERT INTO health(observed_at_ms,uptime_s,cpu_pct,cpu_temp_c,"
+                            "available_ram_bytes,free_disk_bytes,sensor_errors,missed_deadlines,"
+                            "storage_errors) VALUES(?,?,?,?,?,?,?,?,?)");
+    const auto& h = observation.result;
+    // Unbound parameters on a fresh statement are SQL NULL.
+    if (stmt &&
+        sqlite3_bind_int64(stmt.get(), 1, observation.observed_at.time_since_epoch().count()) == SQLITE_OK &&
+        (!h.uptime_s || sqlite3_bind_double(stmt.get(), 2, *h.uptime_s) == SQLITE_OK) &&
+        (!h.cpu_pct || sqlite3_bind_double(stmt.get(), 3, *h.cpu_pct) == SQLITE_OK) &&
+        (!h.cpu_temp_c || sqlite3_bind_double(stmt.get(), 4, *h.cpu_temp_c) == SQLITE_OK) &&
+        (!h.available_ram_bytes || sqlite3_bind_int64(stmt.get(), 5, *h.available_ram_bytes) == SQLITE_OK) &&
+        (!h.free_disk_bytes || sqlite3_bind_int64(stmt.get(), 6, *h.free_disk_bytes) == SQLITE_OK) &&
+        sqlite3_bind_int64(stmt.get(), 7, h.sensor_errors) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt.get(), 8, h.missed_deadlines) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt.get(), 9, h.storage_errors) == SQLITE_OK &&
+        sqlite3_step(stmt.get()) == SQLITE_DONE) return true;
+    std::cerr << "Health not saved: " << sqlite3_errmsg(db) << '\n';
+    return false;
+}
+
+bool restore_alerts(sqlite3* db, const std::vector<Alert*>& alerts) {
     auto stmt = prepare(db, "SELECT kind,channel FROM events WHERE closed_at_ms IS NULL "
                             "AND kind IN ('sensor_fault','high_temperature')");
     if (!stmt) return false;

@@ -27,9 +27,9 @@ sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
 sqlite3 -header -column build/test.db "SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
 ```
 
-Expect version `2` and journal mode `wal`. CMake embeds the
-[SQL migrations](db/migrations) at build time. Opening a version 1 database
-upgrades it in place. Older collectors reject version 2.
+Expect version `3` and journal mode `wal`. CMake embeds the
+[SQL migrations](db/migrations) at build time. Opening a version 1 or 2
+database upgrades it in place. Older collectors reject version 3.
 Every ten seconds the collector saves the latest readings together in one
 transaction. Each row keeps its original UTC read time in milliseconds since
 the Unix epoch. A failed read has a NULL value and an error in `quality`.
@@ -51,25 +51,25 @@ alert changes even when running without a database.
 - Three consecutive failed reads open a sensor fault. Two consecutive good
   reads clear it. The combined temperature, humidity and VOC input (`tha`)
   and the light input have independent counters.
-- Compensated temperature above 35 °C for 120 continuous seconds opens a
-  high-temperature warning. A missing or skipped read interrupts the timer.
-  Once open, the warning needs a valid reading below 32 °C to clear. These
-  are demonstration settings. Use `--high-temp HIGH_C CLEAR_C SECONDS` to
-  override them for one run.
+- Environmental alerts are off by default. Supply `--high-temp HIGH_C CLEAR_C SECONDS`
+  on each run to enable a warning after the compensated temperature stays
+  above HIGH_C for the specified duration. A missing or skipped read interrupts
+  the timer. A valid reading below CLEAR_C clears the warning. Omitting the
+  flag leaves any previously open warning untouched until the rule is enabled again.
 
 With `--database`, the collector stores each opening and fills in the same
-row's close time on recovery. It restores unresolved alerts when it opens
+row's close time on recovery. It restores unresolved alerts for enabled rules when it opens
 the database. Pending timers and partial streaks start fresh after restart.
 An unavailable database can leave gaps. Only the latest unsaved transition
 per rule stays in memory for retry.
 
 To try a short alert without hardware, run this from the project root.
 The synthetic record reads 23.15 °C. Wait for the alert, stop with Ctrl+C,
-then run again with the default thresholds to see the warning clear.
+then run again with a higher clearing threshold to see the warning clear.
 
 ```sh
 ./build/exo-collector --database build/alerts.db --high-temp 23 22 3 tests/fixtures/synthetic-tha.txt
-./build/exo-collector --database build/alerts.db tests/fixtures/synthetic-tha.txt
+./build/exo-collector --database build/alerts.db --high-temp 35 32 120 tests/fixtures/synthetic-tha.txt
 sqlite3 -header -column build/alerts.db "SELECT kind,channel,opened_at_ms,closed_at_ms,trigger_value,unit FROM events;"
 ```
 
@@ -89,6 +89,25 @@ With `--database` and no fixture paths, the collector also saves each observed
 PIR counter increase immediately in `events`. The `pulse_count` field counts
 rising edges. Several edges can share one observation time (`opened_at_ms`).
 Use a separate database for hardware runs to keep synthetic data out of history.
+
+### Device health
+
+In live Linux mode, the collector reports health every 30 seconds. With
+`--database`, it also saves a row to `health`. Fixture runs skip host metrics.
+
+- Uptime is in seconds. CPU utilization is the percentage of aggregate CPU
+  time spent busy since the last reading, counting I/O wait as idle.
+- CPU temperature comes from the Pi's CPU thermal zone. It is separate from
+  ambient temperature. Missing metrics are stored as NULL.
+- Available RAM and disk space are stored in bytes. Disk space is what the
+  collector can use on the database filesystem, or the current filesystem
+  when running without a database.
+- The counters track THA and light read errors, missed sensor deadlines and
+  failed storage operations since this collector process started.
+
+```sh
+sqlite3 -header -column build/live.db "SELECT * FROM health ORDER BY id DESC LIMIT 5;"
+```
 
 See the [Pi test results](docs/phase-1.md) for timing measurements and limitations.
 

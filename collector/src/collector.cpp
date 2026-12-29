@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 volatile std::sig_atomic_t stop_requested = 0;
@@ -57,6 +58,26 @@ void print_value(double lux) {
     std::cout << lux << " lx";
 }
 
+#ifdef __linux__
+void print_health(const Observation<Health>& observation) {
+    const auto& h = observation.result;
+    print_read_time(observation.observed_at);
+    std::cout << "Health";
+    auto field = [](const char* name, auto value, double scale = 1.0) {
+        std::cout << "  " << name << '=';
+        if (value) std::cout << *value / scale;
+        else std::cout << "unavailable";
+    };
+    field("uptime_s", h.uptime_s);
+    field("cpu_pct", h.cpu_pct);
+    field("cpu_temp_c", h.cpu_temp_c);
+    field("available_ram_MiB", h.available_ram_bytes, 1048576);
+    field("free_disk_GiB", h.free_disk_bytes, 1073741824);
+    std::cout << "  sensor_errors=" << h.sensor_errors << "  missed_deadlines=" << h.missed_deadlines
+              << "  storage_errors=" << h.storage_errors << '\n' << std::flush;
+}
+#endif
+
 template<class T, class Reader>
 SamplingClock::time_point sample(Channel<T>& channel, Reader read_sensor,
                                  const std::string& path, bool timing) {
@@ -95,7 +116,7 @@ int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     bool timing = false;
     const char* database_path = nullptr;
-    HighTemperature temperature;
+    std::optional<HighTemperature> temperature;
     int first = 1;
     const char* usage = "Usage: exo-collector [--timing] [--database PATH] "
                         "[--high-temp HIGH_C CLEAR_C SECONDS] [tha-file [light-file]]\n";
@@ -103,8 +124,8 @@ int main(int argc, char** argv) {
         const std::string_view option = argv[first++];
         if (option == "--timing") {
             timing = true;
-        } else if (option == "--high-temp" && first + 2 < argc) {
-            auto& rule = temperature.rule;
+        } else if (option == "--high-temp" && !temperature && first + 2 < argc) {
+            TemperatureRule rule{};
             int seconds;
             if (!number(argv[first], rule.high) || !number(argv[first + 1], rule.clear) ||
                 !number(argv[first + 2], seconds) || rule.clear >= rule.high || seconds < 1) {
@@ -112,6 +133,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             rule.hold = std::chrono::seconds(seconds);
+            temperature.emplace(rule);
             first += 3;
         } else if (option == "--database" && !database_path && first < argc &&
                    argv[first][0] && std::string_view(argv[first]).substr(0, 2) != "--") {
@@ -139,14 +161,20 @@ int main(int argc, char** argv) {
     std::cout << std::fixed << std::setprecision(2);
 
     SensorFault tha_fault("tha"), light_fault("light");
-    const auto alerts = {&tha_fault.alert, &light_fault.alert, &temperature.alert};
+    std::vector<Alert*> alerts{&tha_fault.alert, &light_fault.alert};
+    if (temperature) alerts.push_back(&temperature->alert);
     Database db(nullptr, sqlite3_close);
+    long long storage_errors = 0;
     auto connect = [&] {
         db = open_database(database_path);
-        if (!db) return;
+        if (!db) {
+            ++storage_errors;
+            return;
+        }
         if (!restore_alerts(db.get(), alerts)) {
             std::cerr << "Cannot restore alerts: " << sqlite3_errmsg(db.get()) << ". Will retry.\n";
             db.reset();
+            ++storage_errors;
             return;
         }
         if (tha_fault.alert.active) tha_fault.streak = 0;
@@ -154,13 +182,18 @@ int main(int argc, char** argv) {
     };
     if (database_path) {
         connect();
-        if (db) std::cout << "SQLite database opened (schema 2, WAL). Snapshots every 10 s.\n";
+        if (db) std::cout << "SQLite database opened (schema 3, WAL). Snapshots every 10 s.\n";
     }
 
     const auto start = SamplingClock::now();
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
     Schedule snapshots{start + 10s, 10s};
+#ifdef __linux__
+    const bool use_health = files == 0;
+    Schedule health{start + 30s, 30s};
+    auto previous_cpu = use_health ? read_cpu_ticks() : std::nullopt;
+#endif
     auto retry_delay = 1s;
     auto retry_at = start + retry_delay;
     auto alert_retry = start;
@@ -168,6 +201,9 @@ int main(int argc, char** argv) {
     while (!stop_requested) {
         auto wake = tha.schedule.next;
         if (use_light) wake = std::min(wake, light.schedule.next);
+#ifdef __linux__
+        if (use_health) wake = std::min(wake, health.next);
+#endif
         if (database_path) {
             wake = std::min(wake, snapshots.next);
             if (!db) wake = std::min(wake, retry_at);
@@ -176,7 +212,7 @@ int main(int argc, char** argv) {
             const auto events = pir.wait_until(wake);
             if (events > 0) {
                 const Observation<std::uint64_t> motion{events};
-                if (db) store_motion(db.get(), motion);
+                if (db && !store_motion(db.get(), motion)) ++storage_errors;
                 print_read_time(motion.observed_at);
                 std::cout << "PIR  Motion detected (+" << motion.result << ")\n" << std::flush;
             }
@@ -190,14 +226,28 @@ int main(int argc, char** argv) {
             const auto now = sample(tha, read_tha, tha_file, timing);
             const auto& obs = *tha.latest;
             tha_fault.observe(std::get_if<ReadError>(&obs.result), obs.observed_at);
-            std::optional<double> celsius;
-            if (auto* r = std::get_if<Reading>(&obs.result)) celsius = r->compensated_temperature_c;
-            temperature.observe(celsius, obs.observed_at, now, tha.schedule.missed != missed);
+            if (temperature) {
+                std::optional<double> celsius;
+                if (auto* r = std::get_if<Reading>(&obs.result)) celsius = r->compensated_temperature_c;
+                temperature->observe(celsius, obs.observed_at, now, tha.schedule.missed != missed);
+            }
         }
         if (use_light && !stop_requested && SamplingClock::now() >= light.schedule.next) {
             sample(light, read_light, light_file, timing);
             light_fault.observe(std::get_if<ReadError>(&light.latest->result), light.latest->observed_at);
         }
+#ifdef __linux__
+        if (use_health && !stop_requested && SamplingClock::now() >= health.next) {
+            auto metrics = read_health(previous_cpu, database_path ? database_path : ".");
+            metrics.sensor_errors = tha.errors + light.errors;
+            metrics.missed_deadlines = tha.schedule.missed + light.schedule.missed;
+            metrics.storage_errors = storage_errors;
+            const Observation<Health> observation{metrics};
+            print_health(observation);
+            if (db && !store_health(db.get(), observation)) ++storage_errors;
+            health.advance(SamplingClock::now());
+        }
+#endif
         if (!database_path) {
             for (auto* alert : alerts) alert->unsaved.reset();
             continue;
@@ -215,6 +265,7 @@ int main(int argc, char** argv) {
             for (auto* alert : alerts) {
                 if (!alert->unsaved) continue;
                 if (!store_alert(db.get(), *alert)) {
+                    ++storage_errors;
                     std::cerr << "Alert write failed: " << sqlite3_errmsg(db.get()) << ". Will retry.\n";
                     alert_retry = SamplingClock::now() + 1s;
                     break;
@@ -230,6 +281,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             const bool saved = store_snapshot(db.get(), *tha.latest, light.latest);
+            if (!saved) ++storage_errors;
             const auto after = SamplingClock::now();
             snapshots.advance(after);
             if (timing) {

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(ExoMonitor LANGUAGES CXX)
 
-add_library(sensors src/sensor_file.cpp src/tha.cpp src/light.cpp src/pir.cpp src/alerts.cpp)
+add_library(sensors src/sensor_file.cpp src/tha.cpp src/light.cpp src/pir.cpp src/alerts.cpp src/health.cpp)
 target_include_directories(sensors PUBLIC include)
 target_compile_features(sensors PUBLIC cxx_std_17)
 
@@ -15,6 +15,9 @@ file(READ "${migration}" INITIAL_SCHEMA)
 set(alert_migration "${CMAKE_CURRENT_SOURCE_DIR}/../db/migrations/002_alerts.sql")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${alert_migration}")
 file(READ "${alert_migration}" ALERT_SCHEMA)
+set(health_migration "${CMAKE_CURRENT_SOURCE_DIR}/../db/migrations/003_health.sql")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${health_migration}")
+file(READ "${health_migration}" HEALTH_SCHEMA)
 configure_file(src/schema.hpp.in schema.hpp @ONLY)
 add_library(storage src/storage.cpp)
 target_include_directories(storage PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
