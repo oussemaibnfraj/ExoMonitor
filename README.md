@@ -27,8 +27,9 @@ sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
 sqlite3 -header -column build/test.db "SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
 ```
 
-Expect version `1` and journal mode `wal`. CMake embeds the migration from
-[`db/migrations/001_initial.sql`](db/migrations/001_initial.sql) at build time.
+Expect version `2` and journal mode `wal`. CMake embeds the
+[SQL migrations](db/migrations) at build time. Opening a version 1 database
+upgrades it in place. Older collectors reject version 2.
 Every ten seconds the collector saves the latest readings together in one
 transaction. Each row keeps its original UTC read time in milliseconds since
 the Unix epoch. A failed read has a NULL value and an error in `quality`.
@@ -41,6 +42,36 @@ sensors between attempts. After recovery, snapshots resume on the original
 ten-second schedule. Motion events observed during the outage are lost.
 For a write lock on an already open database, the collector skips the failed
 write and uses the same connection for the next one.
+
+## Alerts
+
+The collector checks each read, including reads between snapshots. It prints
+alert changes even when running without a database.
+
+- Three consecutive failed reads open a sensor fault. Two consecutive good
+  reads clear it. The combined temperature, humidity and VOC input (`tha`)
+  and the light input have independent counters.
+- Compensated temperature above 35 °C for 120 continuous seconds opens a
+  high-temperature warning. A missing or skipped read interrupts the timer.
+  Once open, the warning needs a valid reading below 32 °C to clear. These
+  are demonstration settings. Use `--high-temp HIGH_C CLEAR_C SECONDS` to
+  override them for one run.
+
+With `--database`, the collector stores each opening and fills in the same
+row's close time on recovery. It restores unresolved alerts when it opens
+the database. Pending timers and partial streaks start fresh after restart.
+An unavailable database can leave gaps. Only the latest unsaved transition
+per rule stays in memory for retry.
+
+To try a short alert without hardware, run this from the project root.
+The synthetic record reads 23.15 °C. Wait for the alert, stop with Ctrl+C,
+then run again with the default thresholds to see the warning clear.
+
+```sh
+./build/exo-collector --database build/alerts.db --high-temp 23 22 3 tests/fixtures/synthetic-tha.txt
+./build/exo-collector --database build/alerts.db tests/fixtures/synthetic-tha.txt
+sqlite3 -header -column build/alerts.db "SELECT kind,channel,opened_at_ms,closed_at_ms,trigger_value,unit FROM events;"
+```
 
 ## Run on the Pi
 

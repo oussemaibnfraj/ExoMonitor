@@ -51,8 +51,11 @@ class DatabaseTest(unittest.TestCase):
             self.assertEqual(failures, 2)
             self.assertTrue(recovered)
             self.assertEqual(counts, {"THA": 11, "Light": 6})
-            self.check_open(tha, db, "SQLite database opened")
+            self.check_open(tha, db, "SQLite database opened", restored="sensor_fault (light)")
             with closing(sqlite3.connect(db)) as conn:
+                faults = conn.execute("SELECT channel,details,closed_at_ms FROM events "
+                                      "WHERE kind='sensor_fault'")
+                self.assertEqual(faults.fetchall(), [("light", "malformed", None)])
                 rows = conn.execute("SELECT channel, observed_at_ms, value, unit, quality "
                                     "FROM measurements ORDER BY id")
                 self.assertEqual(rows.fetchall(), [
@@ -69,7 +72,7 @@ class DatabaseTest(unittest.TestCase):
             db = Path(folder) / "test.db"
             self.check_open(tha, db, "SQLite database opened")
             with closing(sqlite3.connect(db)) as conn:
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (1,))
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (2,))
                 self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone(), ("wal",))
                 columns = conn.execute("PRAGMA index_info(measurements_channel_time)")
                 self.assertEqual([row[2] for row in columns], ["channel", "observed_at_ms"])
@@ -91,10 +94,10 @@ class DatabaseTest(unittest.TestCase):
                 rows = conn.execute("SELECT value, quality FROM measurements ORDER BY id")
                 self.assertEqual(rows.fetchall(), [(0, "ok"), (None, "malformed")])
                 self.assertEqual(conn.execute("SELECT pulse_count FROM events").fetchall(), [(3,)])
-                conn.execute("PRAGMA user_version=2")
-            self.check_open(tha, db, "unsupported schema version 2")
+                conn.execute("PRAGMA user_version=3")
+            self.check_open(tha, db, "unsupported schema version 3")
             with closing(sqlite3.connect(db)) as conn:
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (2,))
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (3,))
             self.check_open(tha, Path(folder) / "missing" / "test.db", "Cannot open database")
             self.check_open(tha, ":memory:", "WAL unavailable")
 
@@ -111,13 +114,15 @@ class DatabaseTest(unittest.TestCase):
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (0,))
                 self.assertEqual(conn.execute("SELECT name FROM sqlite_schema").fetchall(), [("events",)])
 
-    def check_open(self, tha, path, expected):
+    def check_open(self, tha, path, expected, restored=None):
         with subprocess.Popen(
             [executable, "--database", path, tha],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         ) as proc:
             try:
                 self.assertIn("THA (1 s)", proc.stdout.readline())
+                if restored:
+                    self.assertIn("Restored " + restored, proc.stdout.readline())
                 self.assertIn(expected, proc.stdout.readline())
                 self.assertIn("THA  23.15 C", proc.stdout.readline())
                 proc.terminate()

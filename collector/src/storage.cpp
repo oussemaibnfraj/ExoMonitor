@@ -54,12 +54,13 @@ std::string initialize(sqlite3* db) {
     if (sqlite3_busy_timeout(db, 100) != SQLITE_OK) return sqlite3_errmsg(db);
     std::string version;
     if (!query(db, "PRAGMA user_version", version)) return sqlite3_errmsg(db);
-    if (version != "0" && version != "1") return "unsupported schema version " + version;
+    if (version != "0" && version != "1" && version != "2")
+        return "unsupported schema version " + version;
 
     std::string tables;
     if (!query(db, "SELECT count(*) FROM sqlite_schema WHERE type='table' "
                    "AND name IN ('measurements','events')", tables)) return sqlite3_errmsg(db);
-    if (version == "1" && tables != "2") return "missing ExoMonitor tables";
+    if (version != "0" && tables != "2") return "missing ExoMonitor tables";
     if (version == "0") {
         std::string empty;
         if (!query(db, "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", empty))
@@ -74,6 +75,8 @@ std::string initialize(sqlite3* db) {
         // Closing the connection rolls back the unfinished schema transaction.
         return sqlite3_errmsg(db);
     }
+    if (version != "2" && sqlite3_exec(db, alert_schema, nullptr, nullptr, nullptr) != SQLITE_OK)
+        return sqlite3_errmsg(db);
     return {};
 }
 }  // namespace
@@ -95,6 +98,43 @@ Database open_database(const char* path) {
         db.reset();
     }
     return db;
+}
+
+bool restore_alerts(sqlite3* db, std::initializer_list<Alert*> alerts) {
+    auto stmt = prepare(db, "SELECT kind,channel FROM events WHERE closed_at_ms IS NULL "
+                            "AND kind IN ('sensor_fault','high_temperature')");
+    if (!stmt) return false;
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
+        const std::string kind(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 0)));
+        const std::string channel(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 1)));
+        for (auto* alert : alerts) {
+            // A transition observed before the database reconnected is newer.
+            if (alert->unsaved || kind != alert->kind || channel != alert->channel) continue;
+            alert->active = true;
+            std::cout << "Restored " << kind << " (" << channel << ")\n";
+        }
+    }
+    return rc == SQLITE_DONE;
+}
+
+bool store_alert(sqlite3* db, const Alert& alert) {
+    const char* sql = alert.active
+        ? "INSERT INTO events(kind,channel,opened_at_ms,severity,trigger_value,unit,details)"
+          " VALUES(?,?,?,'warning',?,?,?) ON CONFLICT DO NOTHING"
+        : "UPDATE events SET closed_at_ms=?3 WHERE kind=?1 AND channel=?2 AND closed_at_ms IS NULL";
+    auto stmt = prepare(db, sql);
+    if (!stmt ||
+        sqlite3_bind_text(stmt.get(), 1, alert.kind, -1, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_bind_text(stmt.get(), 2, alert.channel, -1, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt.get(), 3, alert.unsaved->time_since_epoch().count()) != SQLITE_OK)
+        return false;
+    if (alert.active &&
+        (sqlite3_bind_double(stmt.get(), 4, alert.trigger) != SQLITE_OK ||
+         sqlite3_bind_text(stmt.get(), 5, alert.unit, -1, SQLITE_STATIC) != SQLITE_OK ||
+         sqlite3_bind_text(stmt.get(), 6, alert.details, -1, SQLITE_STATIC) != SQLITE_OK))
+        return false;
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
 
 bool store_snapshot(sqlite3* db, const Observation<Result>& tha,

@@ -6,12 +6,14 @@
 #include "tha.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string_view>
 #include <thread>
 
@@ -56,7 +58,8 @@ void print_value(double lux) {
 }
 
 template<class T, class Reader>
-void sample(Channel<T>& channel, Reader read_sensor, const std::string& path, bool timing) {
+SamplingClock::time_point sample(Channel<T>& channel, Reader read_sensor,
+                                 const std::string& path, bool timing) {
     using Microseconds = std::chrono::duration<double, std::micro>;
     const auto started = SamplingClock::now();
     const auto reading = read_sensor(path);
@@ -78,6 +81,13 @@ void sample(Channel<T>& channel, Reader read_sensor, const std::string& path, bo
     }
     std::cout << '\n' << std::flush;
     channel.schedule.advance(SamplingClock::now());
+    return finished;
+}
+
+template<class T>
+bool number(const char* text, T& value) {
+    std::istringstream input(text);
+    return (input >> value) && input.eof() && std::isfinite(value);
 }
 }  // namespace
 
@@ -85,12 +95,24 @@ int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     bool timing = false;
     const char* database_path = nullptr;
+    HighTemperature temperature;
     int first = 1;
-    const char* usage = "Usage: exo-collector [--timing] [--database PATH] [tha-file [light-file]]\n";
+    const char* usage = "Usage: exo-collector [--timing] [--database PATH] "
+                        "[--high-temp HIGH_C CLEAR_C SECONDS] [tha-file [light-file]]\n";
     while (first < argc && std::string_view(argv[first]).substr(0, 2) == "--") {
         const std::string_view option = argv[first++];
         if (option == "--timing") {
             timing = true;
+        } else if (option == "--high-temp" && first + 2 < argc) {
+            auto& rule = temperature.rule;
+            int seconds;
+            if (!number(argv[first], rule.high) || !number(argv[first + 1], rule.clear) ||
+                !number(argv[first + 2], seconds) || rule.clear >= rule.high || seconds < 1) {
+                std::cerr << "Expected HIGH_C > CLEAR_C and a positive whole number of seconds.\n";
+                return 1;
+            }
+            rule.hold = std::chrono::seconds(seconds);
+            first += 3;
         } else if (option == "--database" && !database_path && first < argc &&
                    argv[first][0] && std::string_view(argv[first]).substr(0, 2) != "--") {
             database_path = argv[first++];
@@ -116,10 +138,23 @@ int main(int argc, char** argv) {
     if (use_light) std::cout << "Light (2 s): " << light_file << '\n';
     std::cout << std::fixed << std::setprecision(2);
 
+    SensorFault tha_fault("tha"), light_fault("light");
+    const auto alerts = {&tha_fault.alert, &light_fault.alert, &temperature.alert};
     Database db(nullptr, sqlite3_close);
-    if (database_path) {
+    auto connect = [&] {
         db = open_database(database_path);
-        if (db) std::cout << "SQLite database opened (schema 1, WAL). Snapshots every 10 s.\n";
+        if (!db) return;
+        if (!restore_alerts(db.get(), alerts)) {
+            std::cerr << "Cannot restore alerts: " << sqlite3_errmsg(db.get()) << ". Will retry.\n";
+            db.reset();
+            return;
+        }
+        if (tha_fault.alert.active) tha_fault.streak = 0;
+        if (light_fault.alert.active) light_fault.streak = 0;
+    };
+    if (database_path) {
+        connect();
+        if (db) std::cout << "SQLite database opened (schema 2, WAL). Snapshots every 10 s.\n";
     }
 
     const auto start = SamplingClock::now();
@@ -128,6 +163,7 @@ int main(int argc, char** argv) {
     Schedule snapshots{start + 10s, 10s};
     auto retry_delay = 1s;
     auto retry_at = start + retry_delay;
+    auto alert_retry = start;
     PirMonitor pir;
     while (!stop_requested) {
         auto wake = tha.schedule.next;
@@ -150,19 +186,40 @@ int main(int argc, char** argv) {
         if (stop_requested) break;
 
         if (SamplingClock::now() >= tha.schedule.next) {
-            sample(tha, read_tha, tha_file, timing);
+            const auto missed = tha.schedule.missed;
+            const auto now = sample(tha, read_tha, tha_file, timing);
+            const auto& obs = *tha.latest;
+            tha_fault.observe(std::get_if<ReadError>(&obs.result), obs.observed_at);
+            std::optional<double> celsius;
+            if (auto* r = std::get_if<Reading>(&obs.result)) celsius = r->compensated_temperature_c;
+            temperature.observe(celsius, obs.observed_at, now, tha.schedule.missed != missed);
         }
         if (use_light && !stop_requested && SamplingClock::now() >= light.schedule.next) {
             sample(light, read_light, light_file, timing);
+            light_fault.observe(std::get_if<ReadError>(&light.latest->result), light.latest->observed_at);
         }
-        if (!database_path || stop_requested) continue;
+        if (!database_path) {
+            for (auto* alert : alerts) alert->unsaved.reset();
+            continue;
+        }
         if (!db && SamplingClock::now() >= retry_at) {
-            db = open_database(database_path);
+            connect();
             if (db) {
                 std::cout << "SQLite database opened after retry. Recording resumed.\n" << std::flush;
             } else {
                 retry_delay = std::min(retry_delay * 2, 30s);
                 retry_at = SamplingClock::now() + retry_delay;
+            }
+        }
+        if (db && SamplingClock::now() >= alert_retry) {
+            for (auto* alert : alerts) {
+                if (!alert->unsaved) continue;
+                if (!store_alert(db.get(), *alert)) {
+                    std::cerr << "Alert write failed: " << sqlite3_errmsg(db.get()) << ". Will retry.\n";
+                    alert_retry = SamplingClock::now() + 1s;
+                    break;
+                }
+                alert->unsaved.reset();
             }
         }
         if (!stop_requested && SamplingClock::now() >= snapshots.next) {

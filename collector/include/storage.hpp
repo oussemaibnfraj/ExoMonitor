@@ -1,10 +1,12 @@
 #pragma once
 
+#include "alerts.hpp"
 #include "light.hpp"
 #include "observation.hpp"
 #include "tha.hpp"
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <sqlite3.h>
@@ -15,3 +17,5 @@ Database open_database(const char* path);
 bool store_snapshot(sqlite3* db, const Observation<Result>& tha,
                     const std::optional<Observation<LightResult>>& light);
 bool store_motion(sqlite3* db, const Observation<std::uint64_t>& motion);
+bool restore_alerts(sqlite3* db, std::initializer_list<Alert*> alerts);
+bool store_alert(sqlite3* db, const Alert& alert);
