@@ -119,20 +119,23 @@ int main(int argc, char** argv) {
     Database db(nullptr, sqlite3_close);
     if (database_path) {
         db = open_database(database_path);
-        if (db) std::cout << "SQLite database opened (schema 1, WAL). Recording not yet enabled.\n";
+        if (db) std::cout << "SQLite database opened (schema 1, WAL). Snapshots every 10 s.\n";
     }
 
     const auto start = SamplingClock::now();
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
+    Schedule snapshots{start + 10s, 10s};
     PirMonitor pir;
     while (!stop_requested) {
-        const auto wake = use_light ? std::min(tha.schedule.next, light.schedule.next)
-                                    : tha.schedule.next;
+        auto wake = tha.schedule.next;
+        if (use_light) wake = std::min(wake, light.schedule.next);
+        if (db) wake = std::min(wake, snapshots.next);
         if (use_pir) {
             const auto events = pir.wait_until(wake);
             if (events > 0) {
                 const Observation<std::uint64_t> motion{events};
+                if (db) store_motion(db.get(), motion);
                 print_read_time(motion.observed_at);
                 std::cout << "PIR  Motion detected (+" << motion.result << ")\n" << std::flush;
             }
@@ -146,6 +149,17 @@ int main(int argc, char** argv) {
         }
         if (use_light && !stop_requested && SamplingClock::now() >= light.schedule.next) {
             sample(light, read_light, light_file, timing);
+        }
+        if (db && !stop_requested && SamplingClock::now() >= snapshots.next) {
+            const auto before = SamplingClock::now();
+            const bool saved = store_snapshot(db.get(), *tha.latest, light.latest);
+            const auto after = SamplingClock::now();
+            snapshots.advance(after);
+            if (timing && saved) {
+                std::cout << "Snapshot saved  write_us="
+                          << std::chrono::duration<double, std::micro>(after - before).count()
+                          << '\n' << std::flush;
+            }
         }
     }
     std::cout << "Stopped.\n";

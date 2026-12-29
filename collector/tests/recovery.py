@@ -13,6 +13,41 @@ from pathlib import Path
 
 
 class DatabaseTest(unittest.TestCase):
+    def test_snapshot_matches_terminal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tha = Path(folder) / "tha"
+            light = Path(folder) / "light"
+            db = Path(folder) / "test.db"
+            tha.write_text("12 2750 2315 4130 5245 26381 102\n")
+            light.write_text("bad\n")
+            with subprocess.Popen(
+                [executable, "--timing", "--database", db, tha, light],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            ) as proc:
+                latest = {}
+                try:
+                    for line in proc.stdout:
+                        if line.startswith("Snapshot saved"):
+                            break
+                        if " late_us=" in line:
+                            stamp, channel = line.split()[:2]
+                            utc = datetime.fromisoformat(stamp[:-1] + "+00:00")
+                            latest[channel] = round(utc.timestamp() * 1000)
+                finally:
+                    proc.terminate()
+                    proc.communicate(timeout=3)
+
+            self.check_open(tha, db, "SQLite database opened")
+            with closing(sqlite3.connect(db)) as conn:
+                rows = conn.execute("SELECT channel, observed_at_ms, value, unit, quality "
+                                    "FROM measurements ORDER BY id")
+                self.assertEqual(rows.fetchall(), [
+                    ("temperature", latest["THA"], 23.15, "°C", "ok"),
+                    ("humidity", latest["THA"], 52.45, "%RH", "ok"),
+                    ("voc_index", latest["THA"], 102, "index", "ok"),
+                    ("light", latest["Light"], None, "lx", "malformed"),
+                ])
+
     def test_open_and_reopen(self):
         with tempfile.TemporaryDirectory() as folder:
             tha = Path(folder) / "tha"

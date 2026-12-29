@@ -2,9 +2,44 @@
 #include "schema.hpp"
 
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+Statement prepare(sqlite3* db, const char* sql) {
+    sqlite3_stmt* stmt = nullptr;
+    sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+    return Statement(stmt, sqlite3_finalize);
+}
+
+bool insert_measurement(sqlite3_stmt* stmt, const char* channel, ReadTime time,
+                        const char* unit, std::optional<double> value, const ReadError* error) {
+    const char* quality = !error ? "ok" :
+                          *error == ReadError::unreadable ? "unreadable" : "malformed";
+    return sqlite3_reset(stmt) == SQLITE_OK &&
+           sqlite3_bind_text(stmt, 1, channel, -1, SQLITE_STATIC) == SQLITE_OK &&
+           sqlite3_bind_int64(stmt, 2, time.time_since_epoch().count()) == SQLITE_OK &&
+           (value ? sqlite3_bind_double(stmt, 3, *value) : sqlite3_bind_null(stmt, 3)) == SQLITE_OK &&
+           sqlite3_bind_text(stmt, 4, unit, -1, SQLITE_STATIC) == SQLITE_OK &&
+           sqlite3_bind_text(stmt, 5, quality, -1, SQLITE_STATIC) == SQLITE_OK &&
+           sqlite3_step(stmt) == SQLITE_DONE;
+}
+
+bool insert_tha(sqlite3_stmt* stmt, const Observation<Result>& tha) {
+    const auto* reading = std::get_if<Reading>(&tha.result);
+    const auto* error = std::get_if<ReadError>(&tha.result);
+    const auto insert = [&](const char* channel, const char* unit, auto field) {
+        std::optional<double> value;
+        if (reading) value = reading->*field;
+        return insert_measurement(stmt, channel, tha.observed_at, unit, value, error);
+    };
+    return insert("temperature", u8"°C", &Reading::compensated_temperature_c) &&
+           insert("humidity", "%RH", &Reading::compensated_humidity_pct) &&
+           insert("voc_index", "index", &Reading::voc_index);
+}
+
 // Each query below returns exactly one non-null value.
 bool query(sqlite3* db, const char* sql, std::string& value) {
     const auto read = [](void* output, int, char** fields, char**) {
@@ -60,4 +95,39 @@ Database open_database(const char* path) {
         db.reset();
     }
     return db;
+}
+
+bool store_snapshot(sqlite3* db, const Observation<Result>& tha,
+                    const std::optional<Observation<LightResult>>& light) {
+    auto stmt = prepare(db, "INSERT INTO measurements(channel,observed_at_ms,value,unit,quality)"
+                            " VALUES(?,?,?,?,?)");
+    bool ok = stmt && sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK &&
+              insert_tha(stmt.get(), tha);
+    if (ok && light) {
+        std::optional<double> lux;
+        if (const auto* value = std::get_if<double>(&light->result)) lux = *value;
+        ok = insert_measurement(stmt.get(), "light", light->observed_at, "lx", lux,
+                                std::get_if<ReadError>(&light->result));
+    }
+    if (ok && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+
+    std::cerr << "Snapshot not saved: " << sqlite3_errmsg(db) << '\n';
+    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    return false;
+}
+
+bool store_motion(sqlite3* db, const Observation<std::uint64_t>& motion) {
+    if (motion.result > std::numeric_limits<sqlite3_int64>::max()) {
+        std::cerr << "Motion not saved: pulse count exceeds SQLite integer range\n";
+        return false;
+    }
+    // A delta is a point event. Its time is when the counter was observed.
+    auto stmt = prepare(db, "INSERT INTO events(kind,channel,severity,opened_at_ms,pulse_count)"
+                            " VALUES('motion','pir','info',?,?)");
+    if (stmt &&
+        sqlite3_bind_int64(stmt.get(), 1, motion.observed_at.time_since_epoch().count()) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt.get(), 2, static_cast<sqlite3_int64>(motion.result)) == SQLITE_OK &&
+        sqlite3_step(stmt.get()) == SQLITE_DONE) return true;
+    std::cerr << "Motion not saved: " << sqlite3_errmsg(db) << '\n';
+    return false;
 }

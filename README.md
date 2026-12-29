@@ -19,19 +19,21 @@ cmake --build build
 ```
 
 To try SQLite, add `--database build/test.db` before the fixture paths.
-Use a dedicated file in a private directory on local storage. The collector
-enables write-ahead logging (WAL) and creates the `measurements` and `events`
-tables in a new database. It does not save readings yet. After stopping the
-collector, check the database with the SQLite CLI.
+Use a dedicated file in a private directory on local storage. Let the collector
+run for at least 11 seconds, then press Ctrl+C and inspect the first snapshot.
 
 ```sh
 sqlite3 build/test.db "PRAGMA user_version; PRAGMA journal_mode;"
-sqlite3 build/test.db ".schema"
+sqlite3 -header -column build/test.db "SELECT * FROM measurements ORDER BY id DESC LIMIT 4;"
 ```
 
 Expect version `1` and journal mode `wal`. CMake embeds the migration from
 [`db/migrations/001_initial.sql`](db/migrations/001_initial.sql) at build time.
-If initialization fails, the collector reports the error and keeps sampling.
+Every ten seconds the collector saves the latest readings together in one
+transaction. Each row keeps its original UTC read time in milliseconds since
+the Unix epoch. A failed read has a NULL value and an error in `quality`.
+Changes between snapshots can be missed. A failed write is logged and the
+collector continues sampling. It does not replay lost data.
 
 ## Run on the Pi
 
@@ -41,7 +43,13 @@ and follow its calibration instructions. Build as above, then run
 walk past the board. Press Ctrl+C to see the counters.
 
 Add `--timing` to see how late each read started and how long it took,
-both in microseconds. The UTC timestamps show when the program read the
+plus the duration of successful snapshot writes, all in microseconds.
+The UTC timestamps show when the program read the
 data. The driver caches temperature, humidity and VOC readings.
+
+With `--database` and no fixture paths, the collector also saves each observed
+PIR counter increase immediately in `events`. The `pulse_count` field counts
+rising edges. Several edges can share one observation time (`opened_at_ms`).
+Use a separate database for hardware runs to keep synthetic data out of history.
 
 See the [Pi test results](docs/phase-1.md) for timing measurements and limitations.
