@@ -6,7 +6,9 @@ checks light every two seconds and reports PIR motion as it happens.
 
 ## Try it without the board
 
-You'll need CMake 3.16 or newer and a C++17 compiler. On Linux, Python 3
+You'll need CMake 3.16 or newer, a C++17 compiler and the SQLite 3 development
+library. On Raspberry Pi OS, install it and the optional command-line tool
+with `sudo apt-get install libsqlite3-dev sqlite3`. On Linux, Python 3
 also enables a test that interrupts the collector and simulates sensor failures.
 
 ```sh
@@ -15,6 +17,10 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ./build/exo-collector tests/fixtures/synthetic-tha.txt tests/fixtures/synthetic-light.txt
 ```
+
+To test the SQLite connection, add `--database build/test.db` before the
+fixture paths. The collector opens or creates the file and closes it on exit.
+It does not create tables or save readings yet. An empty file is expected.
 
 ## Run on the Pi
 

@@ -8,8 +8,9 @@ target_compile_features(sensors PUBLIC cxx_std_17)
 add_executable(exo-read src/main.cpp)
 target_link_libraries(exo-read PRIVATE sensors)
 
-add_executable(exo-collector src/collector.cpp)
-target_link_libraries(exo-collector PRIVATE sensors)
+find_package(SQLite3 REQUIRED)
+add_executable(exo-collector src/collector.cpp src/storage.cpp)
+target_link_libraries(exo-collector PRIVATE sensors SQLite::SQLite3)
 
 include(CTest)
 if(BUILD_TESTING)

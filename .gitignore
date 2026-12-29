@@ -2,3 +2,9 @@
 /PROJECT_SPEC.md
 /SKILL.md
 /docs/progress.md
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*-journal

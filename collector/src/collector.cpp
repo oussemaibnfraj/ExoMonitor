@@ -1,6 +1,7 @@
 #include "light.hpp"
 #include "pir.hpp"
 #include "schedule.hpp"
+#include "storage.hpp"
 #include "tha.hpp"
 
 #include <algorithm>
@@ -76,11 +77,25 @@ void sample(Channel& channel, Reader read_sensor, const std::string& path, bool 
 
 int main(int argc, char** argv) {
     using namespace std::chrono_literals;
-    const bool timing = argc > 1 && std::string_view(argv[1]) == "--timing";
-    const int first = timing ? 2 : 1;
+    bool timing = false;
+    const char* database_path = nullptr;
+    int first = 1;
+    const char* usage = "Usage: exo-collector [--timing] [--database PATH] [tha-file [light-file]]\n";
+    while (first < argc && std::string_view(argv[first]).substr(0, 2) == "--") {
+        const std::string_view option = argv[first++];
+        if (option == "--timing") {
+            timing = true;
+        } else if (option == "--database" && !database_path && first < argc &&
+                   argv[first][0] && std::string_view(argv[first]).substr(0, 2) != "--") {
+            database_path = argv[first++];
+        } else {
+            std::cerr << usage;
+            return 1;
+        }
+    }
     const int files = argc - first;
     if (files > 2) {
-        std::cerr << "Usage: exo-collector [--timing] [tha-file [light-file]]\n";
+        std::cerr << usage;
         return 1;
     }
     // A single fixture keeps the original THA-only mode, without accessing hardware.
@@ -94,6 +109,12 @@ int main(int argc, char** argv) {
     std::cout << "UTC read times. THA (1 s): " << tha_file << '\n';
     if (use_light) std::cout << "Light (2 s): " << light_file << '\n';
     std::cout << std::fixed << std::setprecision(2);
+
+    Database db(nullptr, sqlite3_close);
+    if (database_path) {
+        db = open_database(database_path);
+        if (db) std::cout << "SQLite database opened. Recording not yet enabled.\n";
+    }
 
     const auto start = SamplingClock::now();
     Channel tha{"THA", {start, 1s}};

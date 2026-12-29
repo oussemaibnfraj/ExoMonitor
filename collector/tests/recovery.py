@@ -9,6 +9,34 @@ import unittest
 from pathlib import Path
 
 
+class DatabaseTest(unittest.TestCase):
+    def test_open_and_reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tha = Path(folder) / "tha"
+            tha.write_text("12 2750 2315 4130 5245 26381 102\n")
+            db = Path(folder) / "test.db"
+            self.check_open(tha, db, "SQLite database opened")
+            self.assertTrue(db.is_file())
+            self.check_open(tha, db, "SQLite database opened")
+            self.check_open(tha, Path(folder) / "missing" / "test.db", "Cannot open database")
+
+    def check_open(self, tha, path, expected):
+        with subprocess.Popen(
+            [executable, "--database", path, tha],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        ) as proc:
+            try:
+                self.assertIn("THA (1 s)", proc.stdout.readline())
+                self.assertIn(expected, proc.stdout.readline())
+                self.assertIn("THA  23.15 C", proc.stdout.readline())
+                proc.terminate()
+                proc.communicate(timeout=3)
+                self.assertEqual(proc.returncode, 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 class CollectorTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
