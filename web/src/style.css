@@ -815,6 +815,11 @@ main,
   margin-top: 8px;
   font-size: 16px;
 }
+.mastActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .controlsBtn {
   background: var(--tint);
   color: var(--accent);
@@ -1541,6 +1546,13 @@ summary {
   }
 }
 @media (max-width: 370px) {
+  .mast,
+  .mastActions {
+    gap: 2px;
+  }
+  .controlsBtn svg {
+    display: none;
+  }
   .brand {
     font-size: 16px;
   }

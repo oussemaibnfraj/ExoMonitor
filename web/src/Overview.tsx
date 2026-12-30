@@ -35,6 +35,7 @@ import {
   type Snapshot,
 } from './api'
 import { Modal } from './Device'
+import { feedback } from './sound'
 
 export const symbols = {
   temperature: Thermometer,
@@ -105,7 +106,9 @@ function Dial({
     at === null ? current.observed_at : (p?.start ?? new Date(start + i * 300000).toISOString())
   const missing = at === null ? current.quality : p ? 'No valid data' : 'No data'
   function seek(index: number) {
+    if (index === i) return
     pick(index === 288 ? null : start + index * 300000)
+    feedback('dial')
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect(),

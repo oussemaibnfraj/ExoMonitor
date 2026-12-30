@@ -278,7 +278,9 @@ Overview shows current readings and a 24-hour dial of five-minute
 means. Drag the dial or use the arrow keys, then select Latest to
 return to the current reading. History compares channels, shows gaps,
 and exports raw CSV for one channel. All times are UTC. Settings apply
-to the device except for appearance preferences saved in this browser.
+to the device except for interface preferences saved in this browser.
+The header shortcut also toggles dark mode. Optional interface sounds
+give feedback on dial movements and sensor changes.
 Device controls include explicit recording, playback, WAV download,
 deletion, LED and buzzer tests.
 

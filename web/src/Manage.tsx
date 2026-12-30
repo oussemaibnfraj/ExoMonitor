@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { feedback } from './sound'
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -221,15 +222,25 @@ export function Preferences({
   reload: () => void
 }) {
   const [retryFrom, retry] = useState<Settings>()
+  const [sounds, setSounds] = useState(() => localStorage.getItem('sounds') === 'on')
   useEffect(() => {
     if (config !== retryFrom) retry(undefined)
   }, [config, retryFrom])
   return (
     <div className="settingGrid">
       <section>
-        <h2>Appearance</h2>
+        <h2>Interface</h2>
         <Switch label="Dark mode" on={dark} set={setDark} />
         <Switch label="Reduce motion" on={still} set={setStill} />
+        <Switch
+          label="Interface sounds"
+          on={sounds}
+          set={(on) => {
+            setSounds(on)
+            localStorage.setItem('sounds', on ? 'on' : 'off')
+            if (on) feedback('sensor')
+          }}
+        />
       </section>
       {error ? (
         <div>

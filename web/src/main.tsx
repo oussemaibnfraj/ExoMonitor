@@ -7,6 +7,8 @@ import {
   House,
   Settings as Gear,
   Mic,
+  Moon,
+  Sun,
   LogOut,
   Eye,
   EyeOff,
@@ -26,6 +28,7 @@ import {
   type WindowRange,
 } from './api'
 import { Overview } from './Overview'
+import { feedback } from './sound'
 import { Alerts, Preferences } from './Manage'
 import { Controls, Health, Modal } from './Device'
 import './style.css'
@@ -176,6 +179,12 @@ function Dashboard({
   const alerts = useRead<Events<Episode>>('alerts?state=open', Math.min(30, Math.max(5, period)))
   const now = latest.data ? Date.parse(latest.data.server_time) : Date.now()
   const active = alerts.data?.items ?? []
+  function chooseSensor(next: Channel) {
+    if (next !== channel) {
+      select(next)
+      feedback('sensor')
+    }
+  }
   function navigate(next: Page) {
     go(next)
     window.scrollTo(0, 0)
@@ -220,13 +229,22 @@ function Dashboard({
             )
           })}
         </nav>
-        <button
-          className={'controlsBtn' + (recording ? ' recording' : '')}
-          onClick={() => open('controls')}
-        >
-          <Mic size={17} />
-          {recording ? 'Recording' : 'Device controls'}
-        </button>
+        <div className="mastActions">
+          <button
+            className="square"
+            aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+          <button
+            className={'controlsBtn' + (recording ? ' recording' : '')}
+            onClick={() => open('controls')}
+          >
+            <Mic size={17} />
+            {recording ? 'Recording' : 'Device controls'}
+          </button>
+        </div>
       </div>
       <main key={page}>
         {notice && <p role="alert">{notice}</p>}
@@ -240,7 +258,7 @@ function Dashboard({
             snapshot={latest.data}
             failed={!!latest.error}
             channel={channel}
-            select={select}
+            select={chooseSensor}
             alerts={alerts.data?.items}
             alertsError={alerts.error}
             onAlerts={() => navigate('Alerts')}
@@ -252,7 +270,7 @@ function Dashboard({
           <Suspense fallback={<p>Loading history…</p>}>
             <History
               channel={channel}
-              select={select}
+              select={chooseSensor}
               initial={windowRange ?? { start: now - 6 * hour, end: now }}
               at={cursor}
               now={now}
