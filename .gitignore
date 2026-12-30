@@ -1,4 +1,7 @@
 /build/
+/web/node_modules/
+/web/dist/
+.pnpm-store/
 __pycache__/
 /PROJECT_SPEC.md
 /SKILL.md

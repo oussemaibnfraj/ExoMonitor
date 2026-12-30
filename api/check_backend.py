@@ -25,6 +25,33 @@ def running(command, **kwargs):
             process.wait(timeout=5)
 
 
+def check_browser(port, ctx, token):
+    def send(method, expected, headers, route="session"):
+        with closing(HTTPSConnection("127.0.0.1", port, context=ctx, timeout=4)) as client:
+            client.request(method, "/api/v1/" + route, headers=headers)
+            result = client.getresponse()
+            result.read()
+            assert result.status == expected, (method, route, result.status)
+            return result.getheader("Set-Cookie")
+
+    origin = {"Origin": f"https://127.0.0.1:{port}", "X-ExoMonitor": "1"}
+    owner = {"Authorization": "Bearer " + token.read_text()}
+    send("GET", 401, {})
+    send("POST", 403, owner)
+    cookie = send("POST", 204, owner | origin)
+    assert cookie.startswith("__Host-exomonitor=")
+    assert {"secure", "httponly", "samesite=strict", "path=/", "max-age=28800"} <= set(cookie.lower().split("; "))
+    browser = {"Cookie": cookie.split(";")[0]}
+    send("GET", 204, browser)
+    send("GET", 200, browser, "health")
+    send("POST", 401, browser | origin)
+    send("PUT", 403, browser | origin | {"Origin": "https://other.invalid"}, "settings")
+    send("DELETE", 403, browser | {"Origin": origin["Origin"]})
+    send("DELETE", 204, browser | origin)
+    send("GET", 401, browser)
+    print("Browser sign-in, protected reads, origin checks and session revocation passed")
+
+
 def check(folder, collector):
     path = folder / "fixture.db"
     control = folder / "control.sock"
@@ -80,6 +107,7 @@ def check(folder, collector):
                 time.sleep(.1)
         else:
             raise RuntimeError("API did not start")
+        check_browser(port, ctx, token)
         call("settings", 401, "PUT", {}, False)
         call("settings", 503)
         call("history" + query + "&limit=0", 422)

@@ -10,9 +10,11 @@ from pathlib import Path
 import sqlite3
 from typing import Annotated, Literal
 import secrets
+import time
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel
 from .commands import router
 
@@ -24,6 +26,50 @@ STALE_SECONDS = 30
 TOKEN_FILE = os.getenv("EXOMONITOR_TOKEN_FILE")
 TOKEN = Path(TOKEN_FILE).read_bytes().strip() if TOKEN_FILE else b""
 LAN = ip_network(os.getenv("EXOMONITOR_LAN", "127.0.0.0/8"))
+WEB = Path(__file__).resolve().parents[1] / "web/dist"
+SESSION = "/api/v1/session"
+COOKIE = "__Host-exomonitor"
+LIFETIME = 8 * 3600
+# One Uvicorn process. Restarting the API revokes all browser sessions.
+sessions: dict[str, float] = {}
+
+
+if (WEB / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard():
+        return FileResponse(WEB / "index.html")
+
+
+@app.post(SESSION, status_code=204)
+async def sign_in(request: Request):
+    # Middleware requires the owner bearer credential for this route.
+    now = time.monotonic()
+    sessions.pop(request.cookies.get(COOKIE), None)
+    for key in list(sessions):
+        if sessions[key] <= now:
+            del sessions[key]
+    if len(sessions) >= 16:
+        del sessions[next(iter(sessions))]
+    key = secrets.token_urlsafe(32)
+    sessions[key] = now + LIFETIME
+    response = Response(status_code=204)
+    response.set_cookie(COOKIE, key, max_age=LIFETIME, secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@app.get(SESSION, status_code=204)
+async def session_status():
+    return Response(status_code=204)
+
+
+@app.delete(SESSION, status_code=204)
+async def sign_out(request: Request):
+    sessions.pop(request.cookies.get(COOKIE), None)
+    response = Response(status_code=204)
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+    return response
 
 
 @app.middleware("http")
@@ -37,11 +83,31 @@ async def authorize(request: Request, call_next):
     if not demo:
         if request.url.scheme != "https" or len(TOKEN) < 32:
             return Response(status_code=403)
-        if not secrets.compare_digest(request.headers.get("authorization", "").encode(),
-                                      b"Bearer " + TOKEN):
-            return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        path = request.url.path
+        public = request.method in ("GET", "HEAD") and (path == "/" or path.startswith("/assets/"))
+        if not public:
+            header = request.headers.get("authorization")
+            bearer = header and secrets.compare_digest(header.encode(), b"Bearer " + TOKEN)
+            login = request.method == "POST" and path == SESSION
+            cookie = request.cookies.get(COOKIE)
+            browser = (not header and not login and path.startswith("/api/v1/") and
+                       sessions.get(cookie, 0) > time.monotonic())
+            if not bearer and not browser:
+                return Response(status_code=401, headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+            # Browser writes (including login) require an exact origin and a
+            # non-simple request. Do not enable cross-origin access here.
+            if (browser or path == SESSION) and request.method not in ("GET", "HEAD"):
+                if (request.headers.get("origin") != f"https://{request.url.netloc}" or
+                        request.headers.get("x-exomonitor") != "1"):
+                    return Response(status_code=403)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path == "/":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'")
     return response
 
 

@@ -5,6 +5,7 @@ collector reads temperature, humidity and the VOC index every second,
 checks light every two seconds and reports PIR motion as it happens.
 A separate FastAPI service provides authenticated HTTPS access to current
 conditions, history, alerts, motion, health, settings and device commands.
+The responsive dashboard runs in a browser on the same LAN.
 
 ## Try it without the board
 
@@ -191,6 +192,22 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
+### Build the dashboard
+
+On a development machine with Node.js 24 and pnpm 11, run from the
+repository root.
+
+```sh
+pnpm --dir web install --frozen-lockfile --ignore-scripts
+pnpm --dir web run build
+```
+
+Copy the generated `web/dist` directory to the same relative path in
+the Pi checkout before staging the API below. The Pi serves the HTML,
+scripts, charts and fonts locally. It needs neither Node.js nor an
+internet connection to run the dashboard. The API also works without
+the dashboard files.
+
 ### Install the protected API on the Pi
 
 Use Python 3.11+, python3-venv, OpenSSL, sqlite3 and alsa-utils.
@@ -206,6 +223,10 @@ build/api-venv/bin/python -m unittest api.test_latest
 build/api-venv/bin/python api/check_backend.py build/cmake/exo-collector
 mkdir -p build/api-stage/build/cmake
 cp -r api deploy build/api-stage/
+if [ -f web/dist/index.html ]; then
+    mkdir -p build/api-stage/web
+    cp -r web/dist build/api-stage/web/
+fi
 cp build/cmake/exo-collector build/api-stage/build/cmake/
 sudo bash build/api-stage/deploy/update.sh
 ```
@@ -233,8 +254,37 @@ systemctl status exomonitor exomonitor-api --no-pager
 journalctl -b -u exomonitor-api -n 15 --no-pager
 ```
 
-The installed service requires an `Authorization: Bearer <token>` header
-on every route. Browser navigation alone returns 401. The token in
+When upgrading only the dashboard and API on a working v5 installation,
+use `sudo bash build/api-stage/deploy/install-api.sh` **instead of**
+the full update. This restarts the API and ends browser sessions.
+
+### Open the dashboard
+
+Use `https://<pi-host>:8443/` on the configured LAN. Before entering
+credentials, verify the server certificate through a trusted channel.
+For managed devices use a server certificate issued by your internal
+CA with the Pi's hostname in its subject alternative names. Do not
+bypass browser certificate warnings or trust the Pi as a general CA.
+The installer regenerates a certificate if the LAN IP is missing from
+it or it is near expiry.
+
+Only the sign-in page and static assets are public within the LAN.
+Use the owner key to sign in. The app exchanges it once over HTTPS
+and keeps it out of URLs and browser storage. The single API process
+holds up to 16 sessions in memory. Each lasts at most eight hours.
+Sign out under Settings to invalidate the current session.
+
+Overview shows current readings and a 24-hour dial of five-minute
+means. Drag the dial or use the arrow keys, then select Latest to
+return to the current reading. History compares channels, shows gaps,
+and exports raw CSV for one channel. All times are UTC. Settings apply
+to the device except for appearance preferences saved in this browser.
+Device controls include explicit recording, playback, WAV download,
+deletion, LED and buzzer tests.
+
+### Programmatic access
+
+API clients can continue using `Authorization: Bearer <token>`. The token in
 `/etc/exomonitor/owner` grants full owner access, including settings and
 the microphone. Keep it out of URLs, Git, shell history and logs. The
 following Pi command pipes the header directly to curl.
@@ -250,6 +300,12 @@ Use a private credential store for the token. Rotate it on the Pi with
 `exomonitor-api`. Only one owner identity is supported.
 
 ### HTTP interface
+
+The dashboard posts the owner bearer credential to `/api/v1/session`
+to receive a Secure, HttpOnly, SameSite=Strict cookie. GET checks the
+session and DELETE revokes it. Login and cookie-authenticated writes
+require the matching HTTPS Origin and `X-ExoMonitor: 1`. Keep the UI
+and API on the same origin.
 
 Paths below are relative to `/api/v1`. Time filters accept ISO 8601
 timestamps with an offset. Include the start and exclude the end.

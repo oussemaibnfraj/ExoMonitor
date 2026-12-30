@@ -20,6 +20,11 @@ install -d -m 0755 "$base/api"
 python3 -m venv "$base/venv"
 "$base/venv/bin/python" -m pip install --no-index --find-links=wheels --only-binary=:all: -r api/requirements.txt
 install -m 0644 api/main.py api/commands.py "$base/api/"
+if [[ -f web/dist/index.html ]]; then
+    install -d -m 0755 "$base/web/dist/assets"
+    install -m 0644 web/dist/assets/* "$base/web/dist/assets/"
+    install -m 0644 web/dist/index.html "$base/web/dist/"
+fi
 config=/etc/exomonitor
 install -d -m 0755 "$config"
 # Bind the LAN policy to the selected interface's current private IPv4 subnet.
