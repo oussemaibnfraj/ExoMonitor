@@ -16,7 +16,7 @@ using Database = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 
 Database open_database(const char* path);
 bool store_clock_event(sqlite3* db, ReadTime at, bool startup, bool synchronized);
-bool prune_history(sqlite3* db, ReadTime now, int history_days = 30, int event_days = 90);
+bool prune_history(sqlite3* db, ReadTime now, int history_days = 30, int event_days = 30);
 bool store_health(sqlite3* db, const Observation<Health>& observation);
 bool store_snapshot(sqlite3* db, const Observation<Result>& tha,
                     const std::optional<Observation<LightResult>>& light);

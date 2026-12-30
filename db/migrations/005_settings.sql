@@ -11,6 +11,6 @@ CREATE TABLE settings (
     hold_s INTEGER NOT NULL CHECK(hold_s BETWEEN 1 AND 86400),
     audible INTEGER NOT NULL CHECK(audible IN (0,1))
 ) STRICT;
-INSERT INTO settings VALUES (1,0,10,30,90,0,35,32,120,0);
+INSERT INTO settings VALUES (1,0,10,30,30,0,35,32,120,0);
 PRAGMA user_version = 5;
 COMMIT;

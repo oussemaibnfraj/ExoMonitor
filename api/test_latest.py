@@ -22,6 +22,20 @@ class LatestTests(unittest.TestCase):
         for migration in sorted(migrations.glob("*.sql")):
             self.db.executescript(migration.read_text(encoding="utf-8"))
 
+    def test_motion_summary_includes_all_pages_and_separates_five_minute_gaps(self):
+        end = 7_200_000
+        start = end - 3_600_000
+        times = [start - 1, *range(start, start + 201), start + 300_200, end]
+        self.db.executemany(
+            "INSERT INTO events(kind,channel,severity,opened_at_ms,pulse_count) "
+            "VALUES ('motion','pir','info',?,2)", [(t,) for t in times])
+        self.db.commit()
+        with patch.object(main.time, "time_ns", return_value=end * 1_000_000):
+            self.assertEqual(main.motion_summary(), {
+                "end": main.utc(end), "last": main.utc(start + 300_200),
+                "active_minutes": 2, "periods": 2, "longest_gap_s": 3299, "pulses": 404,
+            })
+
     def test_latest_attempt_and_clock_sync(self):
         now = time.time_ns() // 1_000_000
         self.db.executemany(

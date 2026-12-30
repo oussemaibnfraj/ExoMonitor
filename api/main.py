@@ -278,6 +278,34 @@ def alerts(start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
     return events(False, start, to, before, limit, state, severity)
 
 
+@app.get("/api/v1/motion/summary")
+def motion_summary():
+    end = time.time_ns() // 1_000_000
+    start = end - 3_600_000
+    previous = None
+    minutes = set()
+    pulses = periods = longest = 0
+    # Use the existing retention index. Motion is a point event.
+    with database() as db:
+        for at, count in db.execute(
+            "SELECT opened_at_ms, pulse_count FROM events WHERE kind='motion' "
+            "AND COALESCE(closed_at_ms, opened_at_ms)>=? "
+            "AND COALESCE(closed_at_ms, opened_at_ms)<? ORDER BY COALESCE(closed_at_ms, opened_at_ms)",
+            (start, end)
+        ):
+            gap = at - (previous if previous is not None else start)
+            if previous is None or gap >= 300_000:
+                periods += 1
+            longest = max(longest, gap)
+            minutes.add((at - start) // 60_000)
+            pulses += count
+            previous = at
+    longest = max(longest, end - (previous if previous is not None else start))
+    return dict(end=utc(end), last=utc(previous) if previous is not None else None,
+                active_minutes=len(minutes), periods=periods, longest_gap_s=longest // 1000,
+                pulses=pulses)
+
+
 @app.get("/api/v1/motion")
 def motion(start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
            to: AwareDatetime | None = None, before: Before = None, limit: Limit = 50):

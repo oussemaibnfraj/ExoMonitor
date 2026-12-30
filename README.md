@@ -77,9 +77,11 @@ File-based collector runs omit clock events, so expect unknown freshness.
 
 With a database open, cleanup starts 35 seconds after startup and runs
 every minute. It deletes up to 256 expired rows per table on each pass.
-By default, measurements and health samples expire after 30 days. Motion events expire
-90 days after observation, and resolved alerts expire 90 days after
-recovery. Unresolved alerts are kept. Retention uses the Pi's UTC clock,
+New installations keep data for 30 days. In Settings, **Data retention**
+sets one period (1–90 days) for readings, health, motion and resolved
+alerts. For alerts the period begins at recovery. Existing installations
+with different periods keep them until you explicitly combine them.
+Unresolved alerts are kept. Retention uses the Pi's UTC clock,
 so verify the clock before running the collector against existing history.
 
 SQLite can reuse pages freed by deletion. The database file may stay the
@@ -321,6 +323,7 @@ requests up to 60 one-minute buckets.
 | GET history.csv | Same time and channel filters. More than 10000 rows returns 422. Shorten the range to export all rows in parts. |
 | GET alerts | Optional state (open or closed), severity and opening time filters. |
 | GET motion | PIR rising-edge counts with optional time filters. Both event routes return newest IDs first. Pass next_before as before for another page, up to 200 entries. |
+| GET motion/summary | Last detection in the past hour, active minutes, activity periods, longest gap in seconds and total pulses across all records. |
 | GET health | API availability, storage readability, last device metrics and collector freshness (90 seconds). MQTT is disabled. |
 | GET / PUT settings | Read or replace the full configuration. Send the current revision. The collector validates, persists and acknowledges the update. |
 | POST device/beep or device/blink | One 100 ms beep or one 1 s LED pulse. Active alerts and recording take priority. |
@@ -329,6 +332,13 @@ requests up to 60 one-minute buckets.
 | GET recording.wav | Play or add `?download=true` to download. |
 | DELETE recording | Discard a completed clip. |
 
+Overview divides the past hour into 60 one-minute windows. Each window
+with a detection counts once. A gap of at least five minutes separates
+activity periods. Gaps include time at the start and end of the hour.
+Missing data can also produce gaps. PIR activity cannot establish occupancy.
+
+**History recording interval** controls how often readings are saved
+and currently how often Overview requests the latest stored readings.
 With the service socket enabled, settings control `snapshot_s` (1–300),
 `history_days` (1–90), `event_days` (1–365), `high_enabled`, `high_c` and
 `clear_c` (−40 to 125 °C, clear below high), `hold_s` (1–86400) and

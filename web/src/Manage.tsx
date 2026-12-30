@@ -40,9 +40,8 @@ function Switch({ label, on, set }: { label: string; on: boolean; set: (v: boole
   )
 }
 const labels = {
-  snapshot_s: 'Snapshot interval',
-  history_days: 'Readings and health',
-  event_days: 'Motion and closed alerts',
+  snapshot_s: 'History recording interval',
+  history_days: 'Data retention',
   high_c: 'Trigger above',
   clear_c: 'Clear below',
   hold_s: 'Hold for',
@@ -66,7 +65,8 @@ function DeviceForm({
   const dirty = Object.keys(config).some(
     (k) => config[k as keyof Settings] !== draft[k as keyof Settings],
   )
-  const reductions = (['history_days', 'event_days'] as const).filter((k) => draft[k] < config[k])
+  const previousDays = Math.max(config.history_days, config.event_days)
+  const shortening = draft.history_days === draft.event_days && draft.history_days < previousDays
   const invalid = draft.clear_c >= draft.high_c
   function update(part: Partial<Settings>) {
     setMessage('')
@@ -85,7 +85,10 @@ function DeviceForm({
             max={max}
             step={unit === '°C' ? 'any' : 1}
             inputMode={unit === '°C' ? 'decimal' : 'numeric'}
-            onChange={(e) => update({ [id]: e.currentTarget.valueAsNumber })}
+            onChange={(e) => {
+              const n = e.currentTarget.valueAsNumber
+              update(id === 'history_days' ? { history_days: n, event_days: n } : { [id]: n })
+            }}
           />
           <em>{unit}</em>
         </span>
@@ -112,7 +115,7 @@ function DeviceForm({
   function submit(e: FormEvent) {
     e.preventDefault()
     if (invalid || !dirty || busy || conflict || changed) return
-    if (reductions.length) ask(true)
+    if (shortening) ask(true)
     else save()
   }
   return (
@@ -123,11 +126,19 @@ function DeviceForm({
       </div>
       <fieldset disabled={busy || conflict || changed}>
         {number('snapshot_s', 's', 1, 300)}
-        <h3>Retention</h3>
-        <div className="fields">
-          {number('history_days', 'days', 1, 90)}
-          {number('event_days', 'days', 1, 365)}
-        </div>
+        {number('history_days', 'days', 1, 90)}
+        {draft.history_days !== draft.event_days && Number.isFinite(draft.history_days) && (
+          <p>
+            Older settings keep events for {draft.event_days} days.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => update({ event_days: draft.history_days })}
+            >
+              Use {draft.history_days} days for all
+            </button>
+          </p>
+        )}
         <Switch
           label="High temperature"
           on={draft.high_enabled}
@@ -181,14 +192,9 @@ function DeviceForm({
       {confirm && !changed && (
         <Modal title="Shorten retention?" close={() => ask(false)}>
           <p>Cleanup can permanently delete older records. Open alerts are kept.</p>
-          {reductions.map((k) => (
-            <div className="pair" key={k}>
-              {labels[k]}
-              <b>
-                {config[k]} → {draft[k]} days
-              </b>
-            </div>
-          ))}
+          <div className="pair">
+            Data retention<b>{draft.history_days} days</b>
+          </div>
           <div className="row">
             <button type="button" className="outline" onClick={() => ask(false)}>
               Cancel

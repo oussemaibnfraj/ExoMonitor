@@ -7,7 +7,7 @@
 
 struct Settings {
     long long revision = 0;
-    int snapshot_s = 10, history_days = 30, event_days = 90;
+    int snapshot_s = 10, history_days = 30, event_days = 30;
     bool high_enabled = false;
     double high_c = 35, clear_c = 32;
     int hold_s = 120;

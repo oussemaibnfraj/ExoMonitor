@@ -234,7 +234,24 @@ function Dial({
     </div>
   )
 }
-function MotionLog({ end, close }: { end: number; close: () => void }) {
+type MotionSummary = {
+  end: string
+  last: string | null
+  active_minutes: number
+  periods: number
+  longest_gap_s: number
+  pulses: number
+}
+function motionLabel(summary: MotionSummary) {
+  if (!summary.last) return 'No motion in the last hour'
+  const seconds = Math.floor((Date.parse(summary.end) - Date.parse(summary.last)) / 1000)
+  return seconds < 15
+    ? 'Motion just detected'
+    : 'Last motion · ' + (seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm') + ' ago'
+}
+function MotionLog({ summary, close }: { summary: MotionSummary; close: () => void }) {
+  const end = Date.parse(summary.end)
+  const gap = summary.longest_gap_s
   const [pages, setPages] = useState<number[]>([])
   const before = pages.at(-1)
   const { data, error } = useRead<Events<Motion>>(
@@ -242,29 +259,48 @@ function MotionLog({ end, close }: { end: number; close: () => void }) {
   )
   return (
     <Modal title="Motion · Last hour" close={close}>
-      {error && <p role="alert">{error}</p>}
-      {data?.items.map((m) => (
-        <div className="pair" key={m.id}>
-          {clock(m.opened_at)} UTC{' '}
-          <b>
-            {m.pulse_count} {m.pulse_count === 1 ? 'pulse' : 'pulses'}
-          </b>
-        </div>
-      ))}
-      {!data && !error && <p>Loading…</p>}
-      {data && !data.items.length && <p>No pulses recorded.</p>}
-      <div className="row">
-        <button className="link" disabled={!before} onClick={() => setPages(pages.slice(0, -1))}>
-          Newer
-        </button>
-        <button
-          className="link"
-          disabled={!data?.next_before}
-          onClick={() => setPages([...pages, data!.next_before!])}
-        >
-          Older
-        </button>
+      <p>
+        {clock(end - hour)} – {clock(end)} UTC
+      </p>
+      <div className="pair">
+        Active minutes<b>{summary.active_minutes} of 60</b>
       </div>
+      <div className="pair">
+        Activity periods<b>{summary.periods}</b>
+      </div>
+      <div className="pair">
+        Longest gap
+        <b>
+          {Math.floor(gap / 60)} min {gap % 60} s
+        </b>
+      </div>
+      <p>Five minutes without a detection starts a new period.</p>
+      <details>
+        <summary>Sensor log · {summary.pulses} pulses</summary>
+        {error && <p role="alert">{error}</p>}
+        {data?.items.map((m) => (
+          <div className="pair" key={m.id}>
+            {clock(m.opened_at)} UTC{' '}
+            <b>
+              {m.pulse_count} {m.pulse_count === 1 ? 'pulse' : 'pulses'}
+            </b>
+          </div>
+        ))}
+        {!data && !error && <p>Loading…</p>}
+        {data && !data.items.length && <p>No pulses recorded.</p>}
+        <div className="row">
+          <button className="link" disabled={!before} onClick={() => setPages(pages.slice(0, -1))}>
+            Newer
+          </button>
+          <button
+            className="link"
+            disabled={!data?.next_before}
+            onClick={() => setPages([...pages, data!.next_before!])}
+          >
+            Older
+          </button>
+        </div>
+      </details>
     </Modal>
   )
 }
@@ -290,7 +326,7 @@ export function Overview({
   history: (at: number | null) => void
 }) {
   const [at, pick] = useState<number | null>(null)
-  const [log, show] = useState(0)
+  const [log, show] = useState<MotionSummary>()
   const now = snapshot ? Date.parse(snapshot.server_time) : 0
   // All plots use identical bucket boundaries, even when fetched separately.
   const end = Math.floor(now / 60000) * 60000,
@@ -301,13 +337,10 @@ export function Overview({
   const humidity = useRead<HistoryData>(query('humidity'))
   const voc_index = useRead<HistoryData>(query('voc_index'))
   const light = useRead<HistoryData>(query('light'))
-  const recent = useRead<Events<Motion>>(
-    snapshot ? 'motion?' + range(end - hour, end) + '&limit=200' : null,
-  )
+  const recent = useRead<MotionSummary>('motion/summary', 10)
   const charts = { temperature, humidity, voc_index, light }
   const chart = charts[channel]
   const motion = recent.data
-  const pulses = motion?.items.reduce((n, m) => n + m.pulse_count, 0)
   if (!snapshot) return <p>{failed ? 'Waiting for a snapshot.' : 'Loading readings…'}</p>
   return (
     <>
@@ -399,13 +432,9 @@ export function Overview({
         </section>
       </div>
       <div className="facts">
-        <button onClick={() => show(end)}>
+        <button disabled={!motion} onClick={() => show(motion)}>
           <Activity />
-          {pulses == null
-            ? recent.error
-              ? 'Motion unavailable'
-              : 'Loading motion…'
-            : `${pulses}${motion?.next_before ? '+' : ''} motion pulses · 1h`}
+          {recent.error ? 'Motion unavailable' : motion ? motionLabel(motion) : 'Loading motion…'}
           <ChevronRight />
         </button>
         <button onClick={onAlerts}>
@@ -425,7 +454,7 @@ export function Overview({
           <ChevronRight />
         </button>
       </div>
-      {log !== 0 && <MotionLog end={log} close={() => show(0)} />}
+      {log && <MotionLog summary={log} close={() => show(undefined)} />}
     </>
   )
 }
