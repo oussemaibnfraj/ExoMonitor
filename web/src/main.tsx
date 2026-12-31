@@ -68,21 +68,23 @@ function SignIn({ enter, message }: { enter: () => void; message: string }) {
   async function login(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const field = e.currentTarget.elements.namedItem('owner') as HTMLInputElement
-    if (busy || !field.value.trim()) return
+    if (busy || !field.value) return
     setBusy(true)
     setError('')
     try {
       await request('session', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + field.value.trim() },
+        body: field.value,
       })
       await request('session')
       enter()
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 401
-          ? 'Check the owner key and allow cookies.'
-          : (e as Error).message,
+          ? 'Check your password and allow cookies.'
+          : e instanceof ApiError && e.status === 429
+            ? 'Too many attempts. Try again in a minute.'
+            : (e as Error).message,
       )
     } finally {
       field.value = ''
@@ -120,7 +122,7 @@ function SignIn({ enter, message }: { enter: () => void; message: string }) {
       </div>
       <form className="login" onSubmit={login}>
         <h1>Owner sign-in</h1>
-        <label htmlFor="owner">Owner key</label>
+        <label htmlFor="owner">Password</label>
         <div className="password">
           <input
             id="owner"
@@ -133,7 +135,7 @@ function SignIn({ enter, message }: { enter: () => void; message: string }) {
           />
           <button
             type="button"
-            aria-label={show ? 'Hide key' : 'Show key'}
+            aria-label={show ? 'Hide password' : 'Show password'}
             onClick={() => toggle(!show)}
           >
             {show ? <EyeOff /> : <Eye />}

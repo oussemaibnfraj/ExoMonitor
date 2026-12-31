@@ -16,17 +16,18 @@ fi
 [[ " $(id -Gn exomonitor-api) " == *" exomonitor "* ]]
 [[ " $(id -Gn exomonitor-api) " != *" exosensepi "* ]]
 
+config=/etc/exomonitor
+install -d -m 0755 "$config"
+python3 -B api/password.py --init
 install -d -m 0755 "$base/api"
 python3 -m venv "$base/venv"
 "$base/venv/bin/python" -m pip install --no-index --find-links=wheels --only-binary=:all: -r api/requirements.txt
-install -m 0644 api/main.py api/commands.py "$base/api/"
+install -m 0644 api/main.py api/commands.py api/password.py "$base/api/"
 if [[ -f web/dist/index.html ]]; then
     install -d -m 0755 "$base/web/dist/assets"
     install -m 0644 web/dist/assets/* "$base/web/dist/assets/"
     install -m 0644 web/dist/index.html "$base/web/dist/"
 fi
-config=/etc/exomonitor
-install -d -m 0755 "$config"
 # Bind the LAN policy to the selected interface's current private IPv4 subnet.
 address=$(ip -4 -o addr show dev "${1:-wlan0}" scope global | awk 'NR==1 {print $4}')
 network=$(python3 -c 'import ipaddress, sys

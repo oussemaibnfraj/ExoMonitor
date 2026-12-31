@@ -20,7 +20,7 @@ const errors: Record<number, string> = {
 export async function request(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers)
   headers.set('X-ExoMonitor', '1')
-  if (options.body) headers.set('Content-Type', 'application/json')
+  if (options.body && path !== 'session') headers.set('Content-Type', 'application/json')
   let response: Response
   const timeout = AbortSignal.timeout(15000)
   try {

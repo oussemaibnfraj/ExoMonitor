@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+from password import encode
+
 
 @contextmanager
 def running(command, **kwargs):
@@ -25,10 +27,10 @@ def running(command, **kwargs):
             process.wait(timeout=5)
 
 
-def check_browser(port, ctx, token):
-    def send(method, expected, headers, route="session"):
+def check_browser(port, ctx, token, password):
+    def send(method, expected, headers, route="session", body=None):
         with closing(HTTPSConnection("127.0.0.1", port, context=ctx, timeout=4)) as client:
-            client.request(method, "/api/v1/" + route, headers=headers)
+            client.request(method, "/api/v1/" + route, body=body, headers=headers)
             result = client.getresponse()
             result.read()
             assert result.status == expected, (method, route, result.status)
@@ -38,7 +40,11 @@ def check_browser(port, ctx, token):
     owner = {"Authorization": "Bearer " + token.read_text()}
     send("GET", 401, {})
     send("POST", 403, owner)
-    cookie = send("POST", 204, owner | origin)
+    login = origin | {"Content-Type": "text/plain;charset=UTF-8"}
+    send("POST", 401, owner | login)
+    send("POST", 401, login, body=token.read_bytes())
+    send("POST", 403, login | {"Origin": "https://other.invalid"}, body=password)
+    cookie = send("POST", 204, login, body=password)
     assert cookie.startswith("__Host-exomonitor=")
     assert {"secure", "httponly", "samesite=strict", "path=/", "max-age=28800"} <= set(cookie.lower().split("; "))
     browser = {"Cookie": cookie.split(";")[0]}
@@ -49,6 +55,10 @@ def check_browser(port, ctx, token):
     send("DELETE", 403, browser | {"Origin": origin["Origin"]})
     send("DELETE", 204, browser | origin)
     send("GET", 401, browser)
+    for _ in range(5):
+        send("POST", 401, login, body=b"incorrect")
+    send("POST", 429, login, body=password)
+    send("GET", 200, owner, "health")
     print("Browser sign-in, protected reads, origin checks and session revocation passed")
 
 
@@ -58,6 +68,9 @@ def check(folder, collector):
     cert, key = folder / "test.crt", folder / "test.key"
     token = folder / "token"
     token.write_text(secrets.token_hex(32))
+    password = secrets.token_urlsafe(24)
+    verifier = folder / "password"
+    verifier.write_text(encode(password))
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
                     "-addext", "subjectAltName=IP:127.0.0.1"], check=True, stderr=subprocess.DEVNULL)
@@ -91,7 +104,8 @@ def check(folder, collector):
             ('motion','pir','info',1000,3), ('sensor_fault','light','warning',2000,NULL);
         """)
     env = dict(os.environ, EXOMONITOR_DB=str(path), EXOMONITOR_SOCKET=str(control),
-               EXOMONITOR_TOKEN_FILE=str(token), EXOMONITOR_LAN="127.0.0.0/8")
+               EXOMONITOR_TOKEN_FILE=str(token), EXOMONITOR_PASSWORD_FILE=str(verifier),
+               EXOMONITOR_LAN="127.0.0.0/8")
     server = [sys.executable, "-B", "-m", "uvicorn", "api.main:app", "--port", str(port),
               "--no-proxy-headers", "--no-access-log", "--ssl-certfile", cert, "--ssl-keyfile", key]
     writer = [collector, "--database", path, "--socket", control,
@@ -107,7 +121,7 @@ def check(folder, collector):
                 time.sleep(.1)
         else:
             raise RuntimeError("API did not start")
-        check_browser(port, ctx, token)
+        check_browser(port, ctx, token, password.encode())
         call("settings", 401, "PUT", {}, False)
         call("settings", 503)
         call("history" + query + "&limit=0", 422)

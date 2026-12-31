@@ -1,5 +1,7 @@
 """ExoMonitor HTTP interface. Only the collector writes to storage."""
 
+import asyncio
+from collections import deque
 from contextlib import closing, contextmanager
 import csv
 from datetime import UTC, datetime, timedelta
@@ -17,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel
 from .commands import router
+from .password import verify
 
 app = FastAPI(title="ExoMonitor")
 app.include_router(router)
@@ -25,6 +28,10 @@ UNITS = {"temperature": "°C", "humidity": "%RH", "voc_index": "index", "light":
 STALE_SECONDS = 30
 TOKEN_FILE = os.getenv("EXOMONITOR_TOKEN_FILE")
 TOKEN = Path(TOKEN_FILE).read_bytes().strip() if TOKEN_FILE else b""
+PASSWORD_FILE = os.getenv("EXOMONITOR_PASSWORD_FILE")
+PASSWORD = Path(PASSWORD_FILE).read_text().strip() if PASSWORD_FILE else ""
+login_lock = asyncio.Lock()
+failures = deque()
 LAN = ip_network(os.getenv("EXOMONITOR_LAN", "127.0.0.0/8"))
 WEB = Path(__file__).resolve().parents[1] / "web/dist"
 SESSION = "/api/v1/session"
@@ -44,7 +51,25 @@ if (WEB / "index.html").is_file():
 
 @app.post(SESSION, status_code=204)
 async def sign_in(request: Request):
-    # Middleware requires the owner bearer credential for this route.
+    if not PASSWORD:
+        raise HTTPException(503, "Dashboard password not configured")
+    # Avoid reflecting credentials in validation errors. Bound input before hashing.
+    password = bytearray()
+    async for chunk in request.stream():
+        if len(password) + len(chunk) > 512:
+            raise HTTPException(413)
+        password.extend(chunk)
+    # One owner on a small Pi. Limit concurrent work and failed attempts.
+    async with login_lock:
+        now = time.monotonic()
+        while failures and failures[0] <= now - 60:
+            failures.popleft()
+        if len(failures) >= 5:
+            raise HTTPException(429, "Try again in a minute", headers={"Retry-After": "60"})
+        if not await asyncio.to_thread(verify, password, PASSWORD):
+            failures.append(now)
+            raise HTTPException(401, "Invalid password")
+        failures.clear()
     now = time.monotonic()
     sessions.pop(request.cookies.get(COOKIE), None)
     for key in list(sessions):
@@ -87,12 +112,12 @@ async def authorize(request: Request, call_next):
         public = request.method in ("GET", "HEAD") and (path == "/" or path.startswith("/assets/"))
         if not public:
             header = request.headers.get("authorization")
-            bearer = header and secrets.compare_digest(header.encode(), b"Bearer " + TOKEN)
+            bearer = path != SESSION and header and secrets.compare_digest(header.encode(), b"Bearer " + TOKEN)
             login = request.method == "POST" and path == SESSION
             cookie = request.cookies.get(COOKIE)
             browser = (not header and not login and path.startswith("/api/v1/") and
                        sessions.get(cookie, 0) > time.monotonic())
-            if not bearer and not browser:
+            if not login and not bearer and not browser:
                 return Response(status_code=401, headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
             # Browser writes (including login) require an exact origin and a
             # non-simple request. Do not enable cross-origin access here.
@@ -100,6 +125,8 @@ async def authorize(request: Request, call_next):
                 if (request.headers.get("origin") != f"https://{request.url.netloc}" or
                         request.headers.get("x-exomonitor") != "1"):
                     return Response(status_code=403)
+            if login and (header or request.headers.get("content-type", "").split(";")[0] != "text/plain"):
+                return Response(status_code=401)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
