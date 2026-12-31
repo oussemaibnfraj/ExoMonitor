@@ -41,6 +41,7 @@ requests up to 60 one-minute buckets.
 | Route | Behavior |
 | --- | --- |
 | GET sensors/latest | Four newest stored attempts with age and quality |
+| GET sensors/live | Same fields plus `source`. Returns the collector’s latest attempts (`live`) or the latest saved readings (`stored`) if the collector cannot respond. Returns 503 if neither source is available. |
 | GET history | Required channel, from and to. Up to 90 days and 1–2000 buckets (default 500). Empty buckets are omitted. Min, mean and max ignore failed attempts. |
 | GET history.csv | Same time and channel filters. More than 10000 rows returns 422. Shorten the range to export all rows in parts. |
 | GET alerts | Optional state (open or closed), severity and opening time filters. |
@@ -59,8 +60,10 @@ with a detection counts once. A gap of at least five minutes separates
 activity periods. Gaps include time at the start and end of the hour.
 Missing data can also produce gaps. PIR activity cannot establish occupancy.
 
-**History recording interval** controls how often readings are saved
-and currently how often Overview requests the latest stored readings.
+**History recording interval** controls how often readings are saved.
+While visible, Overview requests live readings every two seconds.
+Live readings become stale after six seconds when the clock is synchronized.
+Check each channel’s quality and observation time even when the source is live.
 With the service socket enabled, settings control `snapshot_s` (1–300),
 `history_days` (1–90), `event_days` (1–365), `high_enabled`, `high_c` and
 `clear_c` (−40 to 125 °C, clear below high), `hold_s` (1–86400) and

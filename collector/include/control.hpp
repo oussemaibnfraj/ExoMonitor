@@ -24,7 +24,8 @@ public:
     ~Control();
     bool start(const std::string& path, bool hardware);
     void poll_request(sqlite3* db, const Settings& current,
-                      const std::function<void(const Settings&)>& apply, bool alert_active);
+                      const std::function<void(const Settings&)>& apply, bool alert_active,
+                      const std::function<std::string()>& live);
     void notify_alert();
     bool listening() const { return listener >= 0; }
 private:

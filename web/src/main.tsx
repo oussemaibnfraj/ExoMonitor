@@ -181,7 +181,8 @@ function Dashboard({
     if (config.data) setSettings(config.data)
   }, [config.data])
   const period = settings?.snapshot_s ?? 10
-  const latest = useRead<Snapshot>('sensors/latest', period)
+  const overview = page === 'Overview'
+  const latest = useRead<Snapshot>(overview ? 'sensors/live' : 'sensors/latest', overview ? 2 : period)
   const alerts = useRead<Events<Episode>>('alerts?state=open', Math.min(30, Math.max(5, period)))
   const now = latest.data ? Date.parse(latest.data.server_time) : Date.now()
   const active = alerts.data?.items ?? []

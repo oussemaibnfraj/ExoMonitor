@@ -29,7 +29,7 @@ cd ExoMonitor
 2. Choose an owner password in the Pi terminal and configure certificate trust.
 3. Open `https://<pi-host>:8443/` on the same network and sign in. Both services start at boot.
 
-**First check** · In a lit room, cover the light sensor for 30 seconds and uncover it. Choose **History → Light → 1h** to find the dip.
+**First check** · Select a sensor in Overview. Look for **Live** and watch the reading time advance. **Saved** means the dashboard is showing recorded data.
 
 ## How it works
 
@@ -42,6 +42,6 @@ flowchart LR
     D -->|Unix socket| B
 ```
 
-The **C++17 collector** reads the sensors and writes to **SQLite**. **FastAPI** serves the **React + TypeScript** dashboard and reads history over a read-only connection. Settings and device commands go to the collector through a Unix socket. The Pi also serves the fonts and ECharts bundle locally.
+The **C++17 collector** reads the sensors and writes to **SQLite**. **FastAPI** serves the **React + TypeScript** dashboard and reads history over a read-only connection. Live readings, settings and device commands use a local Unix socket. The Pi also serves the fonts and ECharts bundle locally.
 
 [Architecture](docs/architecture.md) · [Hardware](docs/hardware.md) · [API & integration token](docs/api.md) · [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) · [MIT license](LICENSE)

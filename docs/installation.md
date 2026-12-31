@@ -120,6 +120,28 @@ give feedback on dial movements and sensor changes.
 Device controls include explicit recording, playback, WAV download,
 deletion, LED and buzzer tests.
 
+### Open on Android
+
+1. Connect to the Pi’s local network. Guest Wi-Fi may block access to other devices.
+2. In Chrome, open `https://<PI-LAN-IP>:8443/` using the same address as on your laptop. Include `https://` and the port.
+3. If Chrome trusts the connection, sign in with the dashboard password. Check that Overview shows **Live** and the time updates.
+
+If Chrome warns about the certificate, stop before signing in. Each device checks
+trust independently. The installer's default self-signed server certificate
+may require replacement with a certificate from a trusted issuer as described above.
+
+For a private certificate authority (CA), transfer only its verified **public CA
+certificate** to the phone, for example over USB from a trusted laptop. Installing
+a CA affects trust beyond ExoMonitor. Never transfer a private key or install the
+default server certificate as a CA.
+
+On Android, open **Settings → Security & privacy → More security settings →
+Encryption & credentials → Install a certificate → CA certificate**.
+Choose the verified file, confirm with your screen lock and reopen Chrome.
+Menu names vary by phone. Search Settings for “Install a certificate” or see
+[Google’s instructions](https://support.google.com/pixelphone/answer/2844832?hl=en-gb).
+If the warning persists, check that the certificate covers the Pi’s current IP.
+
 ## Reset the owner password
 
 From the Pi terminal, run

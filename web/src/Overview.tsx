@@ -342,6 +342,7 @@ export function Overview({
   const chart = charts[channel]
   const motion = recent.data
   if (!snapshot) return <p>{failed ? 'Waiting for a snapshot.' : 'Loading readings…'}</p>
+  const stored = snapshot.source === 'stored'
   return (
     <>
       <header>
@@ -350,8 +351,8 @@ export function Overview({
           <p>{stamp(now)} UTC</p>
         </div>
         <button onClick={health} className="status">
-          <i className={'dot' + (failed ? ' off' : '')} />
-          {failed ? 'Offline' : 'Connected'}
+          <i className={'dot' + (failed || stored ? ' off' : '')} />
+          {failed ? 'Offline' : stored ? 'Saved' : 'Live'}
           <ChevronDown size={15} />
         </button>
       </header>
@@ -370,7 +371,7 @@ export function Overview({
         <section className="dialside" key={channel}>
           <Dial
             snapshot={snapshot}
-            failed={failed}
+            failed={failed || stored}
             channel={channel}
             start={start}
             points={chart.data ? buckets(chart.data, start, end) : []}
@@ -381,7 +382,7 @@ export function Overview({
         </section>
         <section className="readings">
           <div className="row">
-            <h2>{failed ? 'Last readings' : 'Current readings'}</h2>
+            <h2>{failed ? 'Last readings' : stored ? 'Saved readings' : 'Current readings'}</h2>
             <span>UTC</span>
           </div>
           {snapshot.channels.map((c) => {

@@ -18,11 +18,11 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel
-from .commands import router
+from . import commands
 from .password import verify
 
 app = FastAPI(title="ExoMonitor")
-app.include_router(router)
+app.include_router(commands.router)
 DATABASE = Path(os.getenv("EXOMONITOR_DB", "/var/lib/exomonitor/history.db"))
 UNITS = {"temperature": "°C", "humidity": "%RH", "voc_index": "index", "light": "lx"}
 STALE_SECONDS = 30
@@ -153,6 +153,10 @@ class Snapshot(BaseModel):
     channels: list[Channel]
 
 
+class LiveSnapshot(Snapshot):
+    source: Literal["live", "stored"]
+
+
 @contextmanager
 def database():
     uri = DATABASE.resolve().as_uri() + "?mode=ro"
@@ -199,6 +203,10 @@ def latest() -> Snapshot:
         clock_ok, rows, stale_after = read_latest()
     except sqlite3.Error as error:
         raise HTTPException(503, "Measurement storage unavailable") from error
+    return make_snapshot(clock_ok, rows, stale_after)
+
+
+def make_snapshot(clock_ok, rows, stale_after):
 
     now = datetime.now(UTC)
     channels = []
@@ -217,6 +225,33 @@ def latest() -> Snapshot:
             observed_at=observed, age_seconds=age, freshness=freshness,
         ))
     return Snapshot(server_time=now, channels=channels)
+
+
+def live_row(name, timestamp, raw):
+    if raw == "unavailable":
+        return None
+    if raw in ("unreadable", "malformed"):
+        return int(timestamp), None, UNITS[name], raw
+    return int(timestamp), float(raw), UNITS[name], "ok"
+
+
+@app.get("/api/v1/sensors/live")
+def live() -> LiveSnapshot:
+    try:
+        synced, tha_ms, temp, humidity, voc, light_ms, lux = commands.request("LIVE").split()
+        rows = {
+            "temperature": live_row("temperature", tha_ms, temp),
+            "humidity": live_row("humidity", tha_ms, humidity),
+            "voc_index": live_row("voc_index", tha_ms, voc),
+            "light": live_row("light", light_ms, lux),
+        }
+        # Three missed intervals of the slowest channel (light).
+        snapshot = make_snapshot(synced == "1", rows, 6)
+        source = "live"
+    except (HTTPException, ValueError, OverflowError, OSError):
+        snapshot = latest()
+        source = "stored"
+    return LiveSnapshot(source=source, server_time=snapshot.server_time, channels=snapshot.channels)
 
 
 Sensor = Literal["temperature", "humidity", "voc_index", "light"]

@@ -134,9 +134,16 @@ def check(folder, collector):
         assert [e["kind"] for e in call("alerts?state=open")["items"]] == ["sensor_fault"]
         assert call("health")["metrics"] is None
         print("HTTPS, authorization, history, CSV, alerts, motion and empty health passed")
+        saved = call("sensors/live")
+        assert saved["source"] == "stored" and saved["channels"][3]["value"] == 25
         with running(writer):
             time.sleep(.4)
             initial = call("settings")
+            live = call("sensors/live")
+            assert live["source"] == "live" and live["channels"][0]["value"] == 23.15
+            assert live["channels"][3]["value"] == 123.45
+            assert call("sensors/latest")["channels"][3]["value"] == 25
+            print("Live readings before the first snapshot and saved fallback passed")
             call("settings", 422, "PUT", dict(initial, clear_c=initial["high_c"]))
             with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
                 peer.settimeout(2)

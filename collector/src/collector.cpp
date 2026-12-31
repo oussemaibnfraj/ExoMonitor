@@ -60,6 +60,28 @@ struct Channel {
     }
 };
 
+// LIVE returns the last completed attempts, including errors, without sampling again.
+std::string live_reply(bool synced, const Channel<Result>& tha, const Channel<LightResult>& light) {
+    if (!tha.latest) return "503";
+    const auto error = [](ReadError e) {
+        return e == ReadError::unreadable ? "unreadable" : "malformed";
+    };
+    std::ostringstream out;
+    out << std::setprecision(17) << "200 " << synced << ' '
+        << tha.latest->observed_at.time_since_epoch().count() << ' ';
+    if (const auto* r = std::get_if<Reading>(&tha.latest->result)) {
+        out << r->compensated_temperature_c << ' ' << r->compensated_humidity_pct << ' ' << r->voc_index;
+    } else {
+        const auto quality = error(std::get<ReadError>(tha.latest->result));
+        out << quality << ' ' << quality << ' ' << quality;
+    }
+    if (!light.latest) return out.str() + " 0 unavailable";
+    out << ' ' << light.latest->observed_at.time_since_epoch().count() << ' ';
+    if (const auto* lux = std::get_if<double>(&light.latest->result)) out << *lux;
+    else out << error(std::get<ReadError>(light.latest->result));
+    return out.str();
+}
+
 void print_value(const Reading& sample) {
     std::cout << sample.compensated_temperature_c << " C  |  "
               << sample.compensated_humidity_pct << " %RH  |  "
@@ -246,6 +268,9 @@ int main(int argc, char** argv) {
     const auto start = SamplingClock::now();
     Channel<Result> tha{"THA", {start, 1s}, std::nullopt};
     Channel<LightResult> light{"Light", {start, 2s}, std::nullopt};
+    const std::function<std::string()> live = [&] {
+        return live_reply(files == 0 && synchronized, tha, light);
+    };
     snapshots.next = start + snapshots.period;
     Schedule retention{start + 35s, 60s};
 #ifdef __linux__
@@ -301,7 +326,7 @@ int main(int argc, char** argv) {
             light_fault.observe(std::get_if<ReadError>(&light.latest->result), light.latest->observed_at);
         }
         if (settings.audible && !was_active && active()) control.notify_alert();
-        if (control.listening()) control.poll_request(db.get(), settings, apply_settings, active());
+        if (control.listening()) control.poll_request(db.get(), settings, apply_settings, active(), live);
 #ifdef __linux__
         if (use_health && !stop_requested && SamplingClock::now() >= health.next) {
             auto metrics = read_health(previous_cpu, database_path ? database_path : ".");

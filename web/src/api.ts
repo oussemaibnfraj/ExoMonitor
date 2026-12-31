@@ -125,6 +125,7 @@ export interface Reading {
   freshness: 'unknown' | 'fresh' | 'stale'
 }
 export interface Snapshot {
+  source?: 'live' | 'stored'
   server_time: string
   channels: Reading[]
 }

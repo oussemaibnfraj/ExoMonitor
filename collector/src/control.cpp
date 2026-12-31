@@ -219,7 +219,8 @@ std::string Control::device(const std::string& request, bool alert_active, int& 
 }
 
 void Control::poll_request(sqlite3* db, const Settings& current,
-                           const std::function<void(const Settings&)>& apply, bool active) {
+                           const std::function<void(const Settings&)>& apply, bool active,
+                           const std::function<std::string()>& live) {
     finish_capture(false);
     if (clip >= 0 && child < 0 && SamplingClock::now() >= expires) discard();
     int peer = accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -232,7 +233,9 @@ void Control::poll_request(sqlite3* db, const Settings& current,
     int output = -1;
     if (size > 0 && size <= static_cast<ssize_t>(sizeof(buffer))) {
         std::string request(buffer, size);
-        if (request == "GET") {
+        if (request == "LIVE") {
+            reply = live();
+        } else if (request == "GET") {
             reply = db ? "200 " + current.fields() : "503";
         } else if (request.rfind("PUT ", 0) == 0) {
             Settings candidate;
@@ -271,5 +274,6 @@ void Control::poll_request(sqlite3* db, const Settings& current,
 Control::~Control() = default;
 bool Control::start(const std::string&, bool) { return false; }
 void Control::notify_alert() {}
-void Control::poll_request(sqlite3*, const Settings&, const std::function<void(const Settings&)>&, bool) {}
+void Control::poll_request(sqlite3*, const Settings&, const std::function<void(const Settings&)>&,
+                           bool, const std::function<std::string()>&) {}
 #endif

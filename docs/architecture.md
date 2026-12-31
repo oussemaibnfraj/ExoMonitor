@@ -1,8 +1,8 @@
 # How ExoMonitor collects and serves data
 
 The C++ collector owns the hardware and is the only database writer.
-FastAPI reads SQLite in read-only mode. It sends settings and device
-commands over a local Unix `SOCK_SEQPACKET` socket. The API account
+FastAPI reads SQLite in read-only mode. It requests live readings and sends
+settings and device commands over a local Unix `SOCK_SEQPACKET` socket. The API account
 has no direct sensor access. Closing the dashboard or restarting the
 web service leaves the sampling loop running.
 
@@ -11,6 +11,12 @@ web service leaves the sampling loop running.
 Temperature, humidity and VOC share a sensor read every second.
 Light is sampled every two seconds. The device driver caches readings,
 so the UTC timestamp represents the collector's read time.
+
+Every two seconds while Overview is visible, the API asks the collector for
+its last completed attempts. This uses the readings already in memory and
+preserves sensor errors. Opening more dashboards adds no sensor reads or
+history writes. If the collector is unreachable, Overview labels the latest
+stored readings **Saved** and retries automatically.
 
 With `--database` and no fixture paths, the collector also saves each observed
 PIR counter increase immediately in `events`. The `pulse_count` field counts
