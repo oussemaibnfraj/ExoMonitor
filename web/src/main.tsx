@@ -71,17 +71,21 @@ function SignIn({ enter, message }: { enter: () => void; message: string }) {
     if (busy || !field.value) return
     setBusy(true)
     setError('')
+    let signedIn = false
     try {
       await request('session', {
         method: 'POST',
         body: field.value,
       })
+      signedIn = true
       await request('session')
       enter()
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 401
-          ? 'Check your password and allow cookies.'
+          ? signedIn
+            ? 'Allow cookies to stay signed in.'
+            : 'Incorrect password. Try again.'
           : e instanceof ApiError && e.status === 429
             ? 'Too many attempts. Try again in a minute.'
             : (e as Error).message,

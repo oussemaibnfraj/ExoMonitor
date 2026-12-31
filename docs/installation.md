@@ -63,7 +63,8 @@ For **only the dashboard and API** on a working schema v5 system, run
 the collector running. Both commands restart the API and end browser sessions.
 
 On the first password-enabled installation, choose a dashboard passphrase
-of 15–128 characters at the terminal. Existing passwords and API tokens
+of 7–128 characters at the terminal. Prefer a longer, unique passphrase.
+Existing passwords and API tokens
 survive updates. When migrating from key-based sign-in, the original
 key remains the integration token. Refresh old browser tabs after upgrading.
 
