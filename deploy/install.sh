@@ -16,6 +16,8 @@ if systemctl is-active --quiet exomonitor && test -f /var/lib/exomonitor/history
     test "$(sqlite3 -readonly "$backup/history.db" 'PRAGMA quick_check')" = ok
     echo "Verified pre-update backup in $backup"
 fi
+mkdir -p /etc/exomonitor
+install -m 0644 deploy/microphone.conf /etc/exomonitor/microphone.conf
 install -m 0755 build/cmake/exo-collector /usr/local/bin/exo-collector.new
 mv /usr/local/bin/exo-collector.new /usr/local/bin/exo-collector
 systemd-analyze verify deploy/exomonitor.service

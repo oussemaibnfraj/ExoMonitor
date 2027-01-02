@@ -52,8 +52,15 @@ the level meter display. The file still contains two channels.
 
 ### Dashboard recording
 
-The [collector](../collector/src/control.cpp) runs as `exomonitor` and
-uses `plughw:exosensepimic,0` at 48 kHz, mono, 16-bit. The service cannot
-use the login user's `~/.asoundrc`. Dashboard audio was noisy on the test
-Pi. A clean `dmic_sv` recording confirms the manual setup works on that
-board. Dashboard recording quality remains unresolved.
+The [collector](../collector/src/control.cpp) runs as `exomonitor`. Its
+[ALSA configuration](../deploy/microphone.conf) selects the card by name
+(`exosensepimic`) so the numeric card index can change. It uses the same
+`dmic_sv` software volume control as the manual test. The service loads
+`/etc/exomonitor/microphone.conf` independently of your `~/.asoundrc`.
+
+The card number and audio channels are separate. The `exomonitor_mic`
+device takes both channels at 44.1 kHz, 32-bit, through `dmic_sv`. ALSA
+averages the channels and converts the result to mono, 48 kHz, 16-bit
+for playback and download. This keeps the mic audible on both speakers
+whether the signal arrives on the first or second channel. If only one
+channel carries a signal, its amplitude halves in the mix.

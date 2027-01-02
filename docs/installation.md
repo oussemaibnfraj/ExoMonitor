@@ -13,10 +13,11 @@ cmake -S collector -B build/cmake
 cmake --build build/cmake --target exo-collector -j2
 ```
 
-If you plan to use the microphone, follow the [Exo Sense Pi microphone
-setup and manual check](hardware.md#microphone-setup-and-manual-check).
-The login user's software volume settings apply to the terminal test.
-The [dashboard uses a separate capture configuration](hardware.md#dashboard-recording).
+The collector installer supplies its own [microphone configuration](hardware.md#dashboard-recording).
+For a separate terminal test or to adjust capture volume, follow the
+[Exo Sense Pi microphone setup](hardware.md#microphone-setup-and-manual-check).
+You can skip the manual recording. An API-only update leaves the existing
+collector and its audio configuration unchanged.
 
 ## 2. Build the dashboard
 

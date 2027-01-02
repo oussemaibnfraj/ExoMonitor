@@ -86,4 +86,4 @@ anonymous memory and the API packages it as WAV. The clip is discarded
 after five minutes, replacement, deletion or collector exit. Downloads
 remain on the client. LED and buzzer tests succeeded on the board.
 The API returns mono, 16-bit, 48 kHz WAV audio. See [dashboard recording](hardware.md#dashboard-recording)
-for the known noise issue and how capture differs from the standalone test.
+for the two-channel microphone input and its conversion to mono.

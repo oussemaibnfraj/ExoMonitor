@@ -191,9 +191,9 @@ std::string Control::device(const std::string& request, bool alert_active, int& 
         close(fd);
         return "503";
     }
-    // Fixed arguments, no shell. arecord emits at most 60 s of 48 kHz mono PCM.
+    // ALSA mixes both dmic_sv channels into the API's 48 kHz mono PCM.
     std::string length = std::to_string(duration);
-    const char* args[] = {"/usr/bin/arecord", "-q", "-D", "plughw:exosensepimic,0",
+    const char* args[] = {"/usr/bin/arecord", "-q", "-D", "exomonitor_mic",
                           "-f", "S16_LE", "-c", "1", "-r", "48000", "-t", "raw",
                           "-d", length.c_str(), nullptr};
     posix_spawn_file_actions_t actions;

@@ -65,6 +65,14 @@ then run again with a higher clearing threshold to see the warning clear.
 sqlite3 -header -column build/alerts.db "SELECT kind,channel,opened_at_ms,closed_at_ms,trigger_value,unit FROM events;"
 ```
 
+## Microphone conversion on the Pi
+
+With `alsa-utils` installed, run `python3 collector/tests/microphone.py`.
+The test replaces the microphone and mixer with a temporary file and
+ALSA null device. It checks the level, polarity and frame count for
+left-only, right-only, equal and silent inputs. It cannot assess physical
+microphone noise or gain.
+
 ## HTTPS integration on Linux
 
 With the [Pi build and virtual environment](installation.md) ready, run

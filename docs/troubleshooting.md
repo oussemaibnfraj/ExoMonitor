@@ -51,14 +51,25 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
-## Dashboard recordings sound noisy
+## Dashboard recording fails or sounds noisy
 
-Follow the [microphone setup and manual check](hardware.md#microphone-setup-and-manual-check)
-to test the board independently. Compare the names listed by `arecord -L`
-and `sudo -H -u exomonitor arecord -L`. If only your login lists
-`dmic_sv`, the software volume configuration is specific to that account.
-The [dashboard recording path](hardware.md#dashboard-recording) currently
-uses a different ALSA device even when both accounts can see `dmic_sv`.
+Check the collector's ALSA devices without recording. Run on the Pi after
+installing the collector.
+
+```sh
+sudo -H -u exomonitor -g audio env ALSA_CONFIG_PATH=/etc/exomonitor/microphone.conf arecord -L
+```
+
+Look for `dmic_hw`, `dmic_sv` and `exomonitor_mic`. Check that `arecord -l`
+lists `exosensepimic` regardless of the card number. If the configuration
+file is missing, check whether you installed only the API and dashboard.
+The [collector service](../deploy/exomonitor.service) needs the matching
+configuration and binary.
+
+Close any other application using the microphone before recording. Follow
+the [manual setup](hardware.md#microphone-setup-and-manual-check) to check
+the capture level in `alsamixer`. The [dashboard mix](hardware.md#dashboard-recording)
+can be quieter than a single active channel. Excess gain can cause distortion.
 
 ## Recovery tests
 

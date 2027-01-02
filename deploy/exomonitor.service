@@ -13,6 +13,7 @@ RuntimeDirectoryMode=0710
 StateDirectory=exomonitor
 StateDirectoryMode=0710
 UMask=0027
+Environment=ALSA_CONFIG_PATH=/etc/exomonitor/microphone.conf
 ExecStart=/usr/local/bin/exo-collector --quiet --database /var/lib/exomonitor/history.db --socket /run/exomonitor/control.sock
 Restart=on-failure
 RestartSec=5
