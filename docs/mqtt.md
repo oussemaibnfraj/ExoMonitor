@@ -6,8 +6,9 @@ committed readings, open alerts and health. It never subscribes, sends
 commands, reads audio or publishes motion. It needs neither the API token
 nor the dashboard password.
 
-The publisher has been checked with synthetic data on Windows. The Pi
-installation and systemd isolation still need verification on Raspberry Pi OS.
+On Raspberry Pi OS, an independent subscriber received all four topics
+from the loopback broker. The readings, health metrics and open alert list
+matched SQLite. A separate Windows test verified TLS delivery with synthetic data.
 
 ## Choose one broker
 
@@ -64,9 +65,15 @@ sudo apt-get install python3-paho-mqtt
 sudo bash deploy/install-mqtt.sh
 ```
 
-For the local example accept the defaults and enter the `exomonitor`
-broker password at the hidden prompt. The helper preserves existing settings
-when rerun and leaves activation to you. The password stays in the root-only
+For the local example, press Enter at each of the first four prompts.
+The values in brackets select device ID `device01` (part of the topic name),
+host `127.0.0.1`, port `1883` and username `exomonitor`. At **Publisher
+password**, type the existing MQTT password for `exomonitor` and press Enter.
+The terminal hides what you type. The earlier `sudo` prompt, if shown,
+uses your Pi login password.
+
+The helper preserves existing settings when rerun and leaves activation
+to you. The password stays in the root-only
 `/etc/exomonitor/mqtt.password` file supplied via systemd credentials.
 Use `sudoedit /etc/exomonitor/mqtt.conf` to change the connection settings.
 
@@ -171,7 +178,11 @@ For an update, rerun the publisher installer and restart only
 the publisher to reload its systemd credential.
 
 If disconnected, check the journal, destination, CA trust, clock and
-credentials. If connected but messages are missing, check both accounts'
+credentials. If the broker refuses sign-in, check the username and correct
+the publisher's local copy of the password with
+`sudoedit /etc/exomonitor/mqtt.password` in a private terminal. Restart
+only `exomonitor-mqtt` to reload it. Rerunning the installer keeps the old
+password. If connected but messages are missing, check both accounts'
 topic permissions, the device ID and storage. A successful MQTT connection
 alone does not establish permission to publish. Do not log passwords or put
 them on the command line.
