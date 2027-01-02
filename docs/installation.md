@@ -13,6 +13,11 @@ cmake -S collector -B build/cmake
 cmake --build build/cmake --target exo-collector -j2
 ```
 
+If you plan to use the microphone, follow the [Exo Sense Pi microphone
+setup and manual check](hardware.md#microphone-setup-and-manual-check).
+The login user's software volume settings apply to the terminal test.
+The [dashboard uses a separate capture configuration](hardware.md#dashboard-recording).
+
 ## 2. Build the dashboard
 
 On a development machine with Node.js 24 and pnpm 11, run from the

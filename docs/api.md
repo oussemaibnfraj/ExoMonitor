@@ -84,4 +84,6 @@ read settings again before retrying. The collector starts a bounded
 arecord child with the indicator lit. It keeps a single PCM clip in
 anonymous memory and the API packages it as WAV. The clip is discarded
 after five minutes, replacement, deletion or collector exit. Downloads
-remain on the client. LED and buzzer tests succeeded on the board. Microphone noise remains under investigation.
+remain on the client. LED and buzzer tests succeeded on the board.
+The API returns mono, 16-bit, 48 kHz WAV audio. See [dashboard recording](hardware.md#dashboard-recording)
+for the known noise issue and how capture differs from the standalone test.

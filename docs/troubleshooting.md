@@ -51,6 +51,15 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
+## Dashboard recordings sound noisy
+
+Follow the [microphone setup and manual check](hardware.md#microphone-setup-and-manual-check)
+to test the board independently. Compare the names listed by `arecord -L`
+and `sudo -H -u exomonitor arecord -L`. If only your login lists
+`dmic_sv`, the software volume configuration is specific to that account.
+The [dashboard recording path](hardware.md#dashboard-recording) currently
+uses a different ALSA device even when both accounts can see `dmic_sv`.
+
 ## Recovery tests
 
 See [development](development.md) for isolated storage and fault tests.

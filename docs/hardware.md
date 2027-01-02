@@ -18,7 +18,42 @@ data. The driver caches temperature, humidity and VOC readings.
 
 ## Outputs and microphone
 
-The dashboard offers a brief LED blink and buzzer beep. Recording requires
-an explicit action. The indicator lights during capture. The latest test
-on physical hardware produced noisy audio. Recording quality remains
-unresolved. Use the microphone only where you have permission to record.
+The dashboard offers a brief LED blink and buzzer beep. Dashboard recording
+requires an explicit action and lights the indicator during capture.
+Only record where you have permission.
+
+### Microphone setup and manual check
+
+Follow the [Sfera Labs microphone instructions](https://github.com/sfera-labs/exo-sense-pi-kernel-module#microphone)
+through the **software volume control** steps. The `asoundrc` file comes
+from the kernel module repository. If you already have a `~/.asoundrc`,
+preserve your settings and merge the microphone definitions.
+
+1. Run `arecord -l` to check for the `exosensepimic` capture card.
+2. After configuring `~/.asoundrc`, run `arecord -L` as the same login user.
+   Look for both `dmic_hw` and `dmic_sv`. Neither listing records audio.
+3. For an authorized test, choose a private directory outside the checkout
+   with no existing `rec-vol.wav`. The following command produced clean audio
+   on the project Pi. Press **Ctrl+C** to stop. This standalone command
+   bypasses the dashboard indicator and leaves a WAV file on disk.
+
+   ```sh
+   arecord -D dmic_sv -c2 -r 44100 -f S32_LE -t wav -V mono -v rec-vol.wav
+   ```
+
+4. To adjust the capture level, open `alsamixer` after the first capture.
+   Use **F6** to select `exosensepi-mic`, then **F4** for Capture. Adjust
+   with the arrow keys and press **Esc**. Keep the test file private and
+   delete it when finished.
+
+The [arecord options](https://manpages.debian.org/trixie/alsa-utils/arecord.1.en.html)
+request two channels at 44.1 kHz with 32-bit samples. `-V mono` selects
+the level meter display. The file still contains two channels.
+
+### Dashboard recording
+
+The [collector](../collector/src/control.cpp) runs as `exomonitor` and
+uses `plughw:exosensepimic,0` at 48 kHz, mono, 16-bit. The service cannot
+use the login user's `~/.asoundrc`. Dashboard audio was noisy on the test
+Pi. A clean `dmic_sv` recording confirms the manual setup works on that
+board. Dashboard recording quality remains unresolved.
