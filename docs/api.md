@@ -47,13 +47,19 @@ requests up to 60 one-minute buckets.
 | GET alerts | Optional state (open or closed), severity and opening time filters. |
 | GET motion | PIR rising-edge counts with optional time filters. Both event routes return newest IDs first. Pass next_before as before for another page, up to 200 entries. |
 | GET motion/summary | Last detection in the past hour, active minutes, activity periods, longest gap in seconds and total pulses across all records. |
-| GET health | API availability, storage readability, last device metrics and collector freshness (90 seconds). MQTT is disabled. |
+| GET health | API availability, storage readability, last device metrics and collector freshness (90 seconds). The optional MQTT publisher reports its connection state. |
 | GET / PUT settings | Read or replace the full configuration. Send the current revision. The collector validates, persists and acknowledges the update. |
 | POST device/beep or device/blink | One 100 ms beep or one 1 s LED pulse. Active alerts and recording take priority. |
 | POST recording | Send `{"seconds":10}` or `{}` for the default. Accepts 1–60 seconds. Only an explicit request starts capture. |
 | GET recording | Check recording, ready, empty or failed state and remaining clip lifetime. |
 | GET recording.wav | Play or add `?download=true` to download. |
 | DELETE recording | Discard a completed clip. |
+
+The `mqtt` field in `GET health` is `disabled` without a [publisher](mqtt.md)
+configuration, `stopped` when configured without a runtime file, or
+`connecting`, `connected` or `disconnected` from the publisher. A malformed,
+unreadable or expired heartbeat (45 seconds) gives `unknown`. The dashboard
+hides the MQTT row for unconfigured installations.
 
 Overview divides the past hour into 60 one-minute windows. Each window
 with a detection counts once. A gap of at least five minutes separates

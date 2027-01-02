@@ -374,9 +374,22 @@ def motion(start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
     return events(True, start, to, before, limit)
 
 
+def mqtt_status():
+    # The optional service owns this runtime directory. No broker calls here.
+    try:
+        state, updated = Path("/run/exomonitor-mqtt/status").read_text(encoding="ascii").split()
+        if state in ("connected", "connecting", "disconnected") and 0 <= time.monotonic() - float(updated) < 45:
+            return state
+    except FileNotFoundError:
+        return "stopped" if Path("/etc/exomonitor/mqtt.conf").is_file() else "disabled"
+    except (OSError, ValueError):
+        pass
+    return "unknown"
+
+
 @app.get("/api/v1/health")
 def health():
-    result = dict(api="ok", storage="unavailable", collector="unknown", mqtt="disabled", metrics=None)
+    result = dict(api="ok", storage="unavailable", collector="unknown", mqtt=mqtt_status(), metrics=None)
     try:
         with database() as db:
             clock_ok = synchronized(db)

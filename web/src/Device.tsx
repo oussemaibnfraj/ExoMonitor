@@ -33,6 +33,7 @@ type Report = {
   api: string
   storage: string
   collector: string
+  mqtt: string
   metrics: null | {
     observed_at: string
     cpu_pct: number | null
@@ -58,6 +59,7 @@ export function Health() {
         ['Collector', data.collector],
       ]
     : []
+  if (data?.mqtt && data.mqtt !== 'disabled') rows.push(['MQTT publisher', data.mqtt])
   if (m)
     rows.push(
       ['Observed', stamp(m.observed_at) + ' UTC'],

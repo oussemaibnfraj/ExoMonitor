@@ -6,6 +6,12 @@ settings and device commands over a local Unix `SOCK_SEQPACKET` socket. The API 
 has no direct sensor access. Closing the dashboard or restarting the
 web service leaves the sampling loop running.
 
+The [optional MQTT publisher](mqtt.md) also reads SQLite in short,
+read-only transactions. It has no control socket access and makes no
+requests to FastAPI. A stalled broker can delay exports while the collector
+continues independently. Publisher status reaches the API through a local
+runtime file. The browser continues to use HTTPS.
+
 ## Acquisition
 
 Temperature, humidity and VOC share a sensor read every second.
@@ -22,6 +28,25 @@ With `--database` and no fixture paths, the collector also saves each observed
 PIR counter increase immediately in `events`. The `pulse_count` field counts
 rising edges. Several edges can share one observation time (`opened_at_ms`).
 Use a separate database for hardware runs to keep synthetic data out of history.
+
+## Dashboard refresh intervals
+
+While the tab is visible, the dashboard waits the following intervals after
+each request finishes. It refreshes again when the tab becomes visible.
+
+| Information | Refresh interval |
+|---|---|
+| Live readings on Overview | 2 seconds |
+| Open alert count and warnings | 5 seconds, independent of history recording |
+| Motion summary on Overview | 10 seconds |
+| Overview charts | When the displayed minute changes |
+| Alerts page list and open Device health panel | 30 seconds |
+| Latest saved readings outside Overview | History recording interval |
+| Recording status | 1 second during capture, 3 seconds while the controls are open and idle |
+
+The collector evaluates alerts on each relevant sensor read. Browser refresh
+intervals only affect when the user sees changes. History queries follow the
+selected channel and time range.
 
 ## Snapshot storage
 

@@ -183,7 +183,7 @@ function Dashboard({
   const period = settings?.snapshot_s ?? 10
   const overview = page === 'Overview'
   const latest = useRead<Snapshot>(overview ? 'sensors/live' : 'sensors/latest', overview ? 2 : period)
-  const alerts = useRead<Events<Episode>>('alerts?state=open', Math.min(30, Math.max(5, period)))
+  const alerts = useRead<Events<Episode>>('alerts?state=open', 5)
   const now = latest.data ? Date.parse(latest.data.server_time) : Date.now()
   const active = alerts.data?.items ?? []
   function chooseSensor(next: Channel) {
