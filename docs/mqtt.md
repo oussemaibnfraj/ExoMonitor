@@ -12,14 +12,23 @@ matched SQLite. A separate Windows test verified TLS delivery with synthetic dat
 
 ## Choose one broker
 
-Run commands from the repository root on a Pi with the schema 5 collector
-installed. Use a separate MQTT password for each account.
+Run commands from the repository root on a Pi with the [collector
+installed](installation.md). Check that `systemctl is-active exomonitor`
+prints `active`. Use a separate MQTT password for each account.
+
+If the local broker and accounts are already set up, skip to
+[installing the publisher](#install-and-start-the-publisher). If you
+previously disabled an installed publisher, [enable it again](#pause-disable-or-resume)
+without reinstalling anything.
 
 ### New local broker
 
-For a fresh Debian 13 installation only. If Mosquitto is already configured
-or shared, use the existing broker instructions instead. Installing Mosquitto
-can start it immediately. The following steps restart only that broker.
+For a fresh Debian 13 installation only. Installing Mosquitto can start it
+immediately. The following steps restart only that broker.
+
+**Use `mosquitto_passwd -c` only when creating a new password file.**
+It replaces an existing file. For an existing or shared installation,
+follow the [existing broker instructions](#existing-broker).
 
 ```sh
 sudo apt-get install mosquitto mosquitto-clients
@@ -33,7 +42,6 @@ sudo systemctl restart mosquitto
 sudo ss -ltnp 'sport = :1883'
 ```
 
-Use `-c` only on first creation. It replaces an existing password file.
 Expect only `127.0.0.1:1883` for this listener. If another address is
 listening, check the other broker configuration files before proceeding.
 The [permissions](../deploy/mosquitto-local.acl) give `exomonitor` write
@@ -57,8 +65,10 @@ There is no fallback to plaintext after a TLS failure.
 
 ## Install and start the publisher
 
-Use Raspberry Pi OS based on Debian 13 with Paho 2.x. The optional package
-is independent of the FastAPI virtual environment.
+Use Raspberry Pi OS based on Debian 13 with Paho 2.x. Run the
+[publisher installer](../deploy/install-mqtt.sh) from the checkout on
+the Pi. It uses the system Python independently of the FastAPI virtual
+environment. It leaves the collector, API and broker running.
 
 ```sh
 sudo apt-get install python3-paho-mqtt
@@ -95,13 +105,16 @@ of its retained messages with the broker administrator.
 
 ```sh
 sudo systemctl enable --now exomonitor-mqtt
+systemctl is-enabled exomonitor-mqtt
 systemctl is-active exomonitor-mqtt
-journalctl -u exomonitor-mqtt -n 10 --no-pager
+journalctl -b -u exomonitor-mqtt -n 10 --no-pager
 ```
 
-An active service can still be retrying. Look for `MQTT connected.` and
-check **Device health** on an updated dashboard. The API reads a local
-heartbeat and never contacts the broker. The publisher runs under its own
+Expect `enabled` and `active`. An active service can still be retrying.
+Check the latest connection message for `MQTT connected.` and open
+**Overview → Device health**. Look for **MQTT publisher** with the value
+`connected`. The API reads a local heartbeat and never contacts the broker.
+The publisher runs under its own
 account with read-only database access through the service unit. The unit
 hides the collector socket directory and restricts socket families to IP.
 
@@ -163,19 +176,43 @@ alert episodes. Use SQLite history for investigation. Health reports
 startup. The last counter estimates intervening snapshots from gaps in
 four-row measurement batches. It cannot measure subscriber delivery.
 
-## Stop, update and troubleshoot
+## Pause, disable or resume
+
+Choose one command. Each affects only the publisher. The collector keeps
+saving history, the dashboard stays available and the broker keeps running.
+
+| Goal | Command |
+|---|---|
+| Pause without changing the boot setting | `sudo systemctl stop exomonitor-mqtt` |
+| Resume without changing the boot setting | `sudo systemctl start exomonitor-mqtt` |
+| Stop now and stay off after reboot | `sudo systemctl disable --now exomonitor-mqtt` |
+| Start now and on future boots | `sudo systemctl enable --now exomonitor-mqtt` |
+
+Check the result at any time.
 
 ```sh
-sudo systemctl stop exomonitor-mqtt
-sudo systemctl disable --now exomonitor-mqtt
-sudo systemctl enable --now exomonitor-mqtt
+systemctl is-enabled exomonitor-mqtt
+systemctl is-active exomonitor-mqtt
 ```
 
-Choose the first command to pause, the second to stay off after reboot,
-or the third to enable again. None stops the collector, API or broker.
-For an update, rerun the publisher installer and restart only
-`exomonitor-mqtt` if it was running. After a credential change restart
-the publisher to reload its systemd credential.
+After disabling, expect `disabled` and `inactive`. The checks return
+nonzero in this state. The configuration and password stay on the Pi,
+so **Device health** shows `stopped`. A connected publisher sends retained
+`offline` on a clean stop. Treat any retained alerts as last known.
+
+After re-enabling, expect `enabled`, `active` and then `connected` in
+**Device health**. Reopen the panel to refresh immediately or wait for
+its 30-second refresh. The publisher resets its counters and sends the
+current state. It skips readings recorded during the pause except for the
+latest snapshot. Check [subscriber output](#demonstrate-with-an-independent-subscriber)
+to confirm delivery.
+
+## Update and troubleshoot
+
+After updating the checkout, rerun `sudo bash deploy/install-mqtt.sh`.
+If the publisher was running, use `sudo systemctl restart exomonitor-mqtt`
+to load the new code. Restart it after changing credentials as well.
+Leave an intentionally stopped publisher off until you want to resume.
 
 If disconnected, check the journal, destination, CA trust, clock and
 credentials. If the broker refuses sign-in, check the username and correct

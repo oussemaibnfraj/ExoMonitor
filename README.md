@@ -16,7 +16,7 @@ A local environmental monitor for the [Sfera Labs Exo Sense Pi](https://sferalab
 - **Alerts** · See when a sensor failed or a temperature limit was exceeded, then jump to the surrounding readings.
 - **Settings** · Set the recording interval, retention period and temperature thresholds.
 
-Optional [MQTT publishing](docs/mqtt.md) shares saved readings, health and current alerts with other applications. The dashboard and collector work without a broker.
+Optional [MQTT publishing](docs/mqtt.md) shares saved readings, health, open alerts and publisher availability. Check the connection in **Device health**. You can [pause or disable publishing](docs/mqtt.md#pause-disable-or-resume) while the collector and dashboard keep running.
 
 ## Run it on your Pi
 

@@ -148,6 +148,14 @@ Menu names vary by phone. Search Settings for “Install a certificate” or see
 [Google’s instructions](https://support.google.com/pixelphone/answer/2844832?hl=en-gb).
 If the warning persists, check that the certificate covers the Pi’s current IP.
 
+## 6. Optional MQTT publishing
+
+To share saved readings, health and open alerts, follow the
+[MQTT setup guide](mqtt.md). Install the publisher separately from the
+repository root. The main installation leaves MQTT optional. You can
+[pause or disable the publisher](mqtt.md#pause-disable-or-resume)
+without stopping collection or the dashboard.
+
 ## Reset the owner password
 
 From the Pi terminal, run

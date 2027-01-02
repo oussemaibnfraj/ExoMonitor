@@ -51,6 +51,17 @@ sudo -u exomonitor sqlite3 -readonly /var/lib/exomonitor/history.db \
 To stop automatic collection, run `sudo systemctl disable --now exomonitor`.
 Historical data stays in the state directory.
 
+## MQTT publisher is missing or stopped
+
+Open **Overview → Device health**. On an updated dashboard the MQTT row
+is hidden when the publisher is unconfigured. If it shows `stopped`,
+check the [service and boot settings](mqtt.md#pause-disable-or-resume).
+For `disconnected` or repeated connection attempts, see
+[broker sign-in and delivery checks](mqtt.md#update-and-troubleshoot).
+If the state is `unknown`, check whether the service is running and
+updating `/run/exomonitor-mqtt/status`. The API ignores heartbeats
+older than 45 seconds.
+
 ## Dashboard recording fails or sounds noisy
 
 Check the collector's ALSA devices without recording. Run on the Pi after

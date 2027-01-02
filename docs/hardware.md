@@ -64,3 +64,6 @@ averages the channels and converts the result to mono, 48 kHz, 16-bit
 for playback and download. This keeps the mic audible on both speakers
 whether the signal arrives on the first or second channel. If only one
 channel carries a signal, its amplitude halves in the mix.
+
+A listening check on the project Pi confirmed clear audio from a dashboard
+recording with this configuration.

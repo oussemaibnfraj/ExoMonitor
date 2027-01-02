@@ -59,7 +59,9 @@ The `mqtt` field in `GET health` is `disabled` without a [publisher](mqtt.md)
 configuration, `stopped` when configured without a runtime file, or
 `connecting`, `connected` or `disconnected` from the publisher. A malformed,
 unreadable or expired heartbeat (45 seconds) gives `unknown`. The dashboard
-hides the MQTT row for unconfigured installations.
+hides the MQTT row for unconfigured installations. [Disabling the systemd
+service](mqtt.md#pause-disable-or-resume) keeps the configuration, so the
+API reports `stopped`.
 
 Overview divides the past hour into 60 one-minute windows. Each window
 with a detection counts once. A gap of at least five minutes separates
