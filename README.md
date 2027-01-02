@@ -16,6 +16,8 @@ A local environmental monitor for the [Sfera Labs Exo Sense Pi](https://sferalab
 - **Alerts** · See when a sensor failed or a temperature limit was exceeded, then jump to the surrounding readings.
 - **Settings** · Set the recording interval, retention period and temperature thresholds.
 
+Optional [MQTT publishing](docs/mqtt.md) shares saved readings, health and current alerts with other applications. The dashboard and collector work without a broker.
+
 ## Run it on your Pi
 
 Start with an Exo Sense Pi running Raspberry Pi OS and the [Sfera Labs driver](https://github.com/sfera-labs/exo-sense-pi-kernel-module).
@@ -38,6 +40,8 @@ flowchart LR
     A[Onboard sensors] --> B[C++ collector]
     B --> C[(SQLite)]
     C --> D[FastAPI]
+    C -.-> F[Optional MQTT publisher]
+    F --> G[Broker]
     D <-->|HTTPS| E[Browser]
     D -->|Unix socket| B
 ```

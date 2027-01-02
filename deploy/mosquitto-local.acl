@@ -1,0 +1,8 @@
+user exomonitor
+topic write exomonitor/device01/telemetry
+topic write exomonitor/device01/health
+topic write exomonitor/device01/alerts
+topic write exomonitor/device01/status
+
+user observer
+topic read exomonitor/device01/#

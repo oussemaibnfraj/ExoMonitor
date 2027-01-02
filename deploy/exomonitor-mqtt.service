@@ -1,0 +1,32 @@
+[Unit]
+Description=ExoMonitor outbound MQTT publisher
+After=network.target exomonitor.service mosquitto.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=exomonitor-mqtt
+SupplementaryGroups=exomonitor
+RuntimeDirectory=exomonitor-mqtt
+RuntimeDirectoryMode=0755
+UMask=0022
+LoadCredential=password:/etc/exomonitor/mqtt.password
+ExecStart=/usr/bin/python3 -IBu /opt/exomonitor-mqtt/publisher.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+Nice=5
+MemoryMax=96M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/run/exomonitor
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
